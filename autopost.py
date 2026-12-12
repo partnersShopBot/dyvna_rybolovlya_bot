@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""«Дивна риболовля» — автопостинг в Telegram-канал.
+
+Один запуск = максимум один пост. Расписание задаёт GitHub Actions (cron),
+а здесь — «ворота»: пост выходит только в окнах 11:00–15:00 и 19:00–23:00 по Киеву,
+и только один раз на окно. Для поста бесплатная модель Cloudflare пишет описание сцены,
+вторая модель рисует фото, бот публикует фото с текстом поста в подписи.
+
+Только стандартная библиотека Python 3.9+. Команды:
+  post   [--force] [--dry-run]   опубликовать следующий пост (если сейчас «окно» и оно свободно)
+  test   [--count 5]             прислать N тестовых фото с промптами в личный чат (состояние не меняется)
+  check                          проверить токены и права
+  whoami                         показать id чатов, которые писали боту
+"""
+from __future__ import annotations
+import argparse, base64, csv, datetime as dt, json, os, re, sys, time, urllib.error, urllib.request, uuid
+from pathlib import Path
+
+try:
+    from zoneinfo import ZoneInfo
+    try: KYIV = ZoneInfo("Europe/Kyiv")
+    except Exception: KYIV = ZoneInfo("Europe/Kiev")
+except Exception:                       # крайний случай: нет базы часовых поясов
+    KYIV = dt.timezone(dt.timedelta(hours=2))
+
+HERE = Path(__file__).resolve().parent
+UA = "divna-rybolovlya-autopost/1.0"
+SLOTS = [("am", 11, 15), ("pm", 19, 23)]          # (ключ, с часа, до часа не включая) по Киеву
+DEFAULT_TEXT_MODELS = ("@cf/meta/llama-3.2-3b-instruct,"
+                       "@cf/meta/llama-3.1-8b-instruct-fp8-fast,"
+                       "@cf/google/gemma-4-26b-a4b-it")
+STYLE = "photorealistic photo, natural light, sharp focus, high detail"
+RUBRIC_PROMPTS = {   # запасные описания, если модель-«сценарист» недоступна
+    "Риба": "underwater close-up of a freshwater fish among aquatic plants, sunlight rays in clear water",
+    "Водойма": "calm lake at sunrise with mist over the water and reeds, quiet shoreline landscape",
+    "Снасті": "close-up of a fishing reel and rod with braided line on a wooden pier, shallow depth of field",
+    "Принади": "assortment of fishing lures and baits on a wooden table, macro shot",
+    "Хижак": "pike striking a lure underwater, dramatic light, sharp detail",
+    "Ехолот": "fish finder screen on a boat console with a calm lake in the background",
+    "Короп": "carp fishing setup on a lake shore at dawn, rods on a rod pod, morning mist",
+    "Зимова": "frosty riverbank at sunrise with a fishing rod leaning on a post, snow and soft light",
+    "Нахлист": "fly fishing rod and hand-tied flies on a mountain river bank, shallow depth of field",
+    "гумор": "tiny fish in a big empty bucket next to rubber boots on a wooden pier, humorous still life, no people",
+    "Лайфхаки": "fishing hooks, line, pliers and tools laid out neatly on a workbench, top view",
+}
+DEFAULT_SCENE = "fishing rod on a quiet lake shore at sunrise, mist over the water"
+SYSTEM_PROMPT = (
+    "You write prompts for a text-to-image model. The user gives a short fishing fact in Ukrainian. "
+    "Reply with ONE English paragraph of at most 55 words and nothing else: a concrete, realistic photograph "
+    "that illustrates the fact, naming the fish species, tackle, water body, season and light that the fact implies. "
+    "Prefer fish, tackle and landscapes. No people's faces, no text, letters, logos, charts or diagrams. "
+    "No preface, no quotes."
+)
+
+# ───────────────────────── утилиты ─────────────────────────
+def say(*a): print(*a, flush=True)
+def sleep(s):
+    if not os.environ.get("NO_SLEEP"): time.sleep(s)
+
+def load_env_file():
+    p = HERE / ".env"
+    if p.exists():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1); os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+def env(name, default=""):
+    v = os.environ.get(name, "")
+    return v.strip() if v and v.strip() else default
+
+def mask(s: str) -> str:
+    s = str(s)
+    for k in ("BOT_TOKEN", "CF_API_TOKEN"):
+        v = os.environ.get(k, "").strip()
+        if v: s = s.replace(v, "***")
+    return s
+
+class ApiError(Exception):
+    def __init__(self, status, msg): super().__init__(mask(msg)); self.status = status; self.msg = mask(msg)
+    def __str__(self): return f"[{self.status}] {self.msg}"
+
+def http(method, url, headers=None, data=None, timeout=120, tries=4):
+    delay = 2
+    for attempt in range(1, tries + 1):
+        req = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": UA, **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read(), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            body = e.read(); status = e.code
+            retry_after = None
+            try: retry_after = json.loads(body).get("parameters", {}).get("retry_after")
+            except Exception: pass
+            if retry_after is None and e.headers.get("Retry-After", "").isdigit(): retry_after = int(e.headers["Retry-After"])
+            if (status == 429 or status >= 500) and attempt < tries:
+                sleep(min(retry_after or delay, 60)); delay *= 2; continue
+            raise ApiError(status, body.decode("utf-8", "replace")[:600])
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            if attempt < tries: sleep(delay); delay *= 2; continue
+            raise ApiError(0, f"сеть: {e}")
+
+# ───────────────────────── Telegram ─────────────────────────
+def multipart(fields, files):
+    b = uuid.uuid4().hex; out = []
+    for k, v in fields.items():
+        out.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8"))
+    for k, (fn, data, ct) in files.items():
+        out.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"; filename="{fn}"\r\nContent-Type: {ct}\r\n\r\n'.encode() + data + b"\r\n")
+    out.append(f"--{b}--\r\n".encode())
+    return b"".join(out), f"multipart/form-data; boundary={b}"
+
+def tg(method, fields=None, files=None, tries=4):
+    token = env("BOT_TOKEN")
+    if not token: raise ApiError(0, "не задан BOT_TOKEN")
+    url = f"{env('TELEGRAM_API_BASE', 'https://api.telegram.org')}/bot{token}/{method}"
+    if files: body, ct = multipart(fields or {}, files)
+    else: body, ct = json.dumps(fields or {}).encode(), "application/json"
+    _, raw, _ = http("POST", url, {"Content-Type": ct}, body, tries=tries)
+    j = json.loads(raw)
+    if not j.get("ok"): raise ApiError(j.get("error_code", 0), j.get("description", "ошибка Telegram"))
+    return j["result"]
+
+def alert(msg):
+    """Сообщение владельцу в личный чат. Никогда не бросает исключений."""
+    chat = env("ADMIN_CHAT_ID")
+    say("ALERT:", mask(msg))
+    if not chat or not env("BOT_TOKEN"): return
+    try: tg("sendMessage", {"chat_id": chat, "text": mask(msg)[:4000]}, tries=2)
+    except Exception as e: say("не удалось отправить алерт:", mask(e))
+
+def send_post(chat, text, img):
+    """Возвращает True, если вышло с фото; False — если пришлось текстом."""
+    if img:
+        try:
+            if len(text) <= 1024:
+                tg("sendPhoto", {"chat_id": chat, "caption": text}, {"photo": ("fish.jpg", img, "image/jpeg")}, tries=3)
+            else:
+                tg("sendPhoto", {"chat_id": chat}, {"photo": ("fish.jpg", img, "image/jpeg")}, tries=3)
+                tg("sendMessage", {"chat_id": chat, "text": text, "disable_web_page_preview": True})
+            return True
+        except ApiError as e:
+            if e.status != 400: raise
+            say("sendPhoto отклонён (400), публикую текстом:", e)
+    tg("sendMessage", {"chat_id": chat, "text": text, "disable_web_page_preview": True})
+    return False
+
+# ───────────────────────── Cloudflare Workers AI ─────────────────────────
+def cf_run(model, payload, tries=3):
+    acc, tok = env("CF_ACCOUNT_ID"), env("CF_API_TOKEN")
+    if not acc or not tok: raise ApiError(0, "не заданы CF_ACCOUNT_ID / CF_API_TOKEN")
+    url = f"{env('CF_API_BASE', 'https://api.cloudflare.com/client/v4')}/accounts/{acc}/ai/run/{model}"
+    _, raw, h = http("POST", url, {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                     json.dumps(payload).encode(), timeout=180, tries=tries)
+    if (h.get("Content-Type") or h.get("content-type") or "").startswith("image/"): return raw
+    j = json.loads(raw)
+    if isinstance(j, dict) and j.get("success") is False: raise ApiError(200, json.dumps(j.get("errors"), ensure_ascii=False)[:400])
+    return j.get("result", j) if isinstance(j, dict) else j
+
+def text_models(): return [m.strip() for m in env("CF_TEXT_MODELS", DEFAULT_TEXT_MODELS).split(",") if m.strip()]
+
+def _llm_text(res):
+    if isinstance(res, dict):
+        if isinstance(res.get("response"), str): return res["response"]
+        ch = res.get("choices")
+        if ch: return (ch[0].get("message") or {}).get("content") or ch[0].get("text") or ""
+    return res if isinstance(res, str) else ""
+
+CYR = re.compile("[А-Яа-яІіЇїЄєҐґЁёЪъЫы]")
+def clean_prompt(s):
+    s = (s or "").strip().replace("\n", " ")
+    s = re.sub(r"^(here is|here's|prompt|image prompt)[^:]{0,40}:\s*", "", s, flags=re.I)
+    s = re.sub(r"\s+", " ", s).strip().strip('"“”«»\'`')
+    return s
+
+def llm_prompt(text):
+    """Английский промпт из украинского текста поста. Возвращает (prompt, model) или (None, ошибки)."""
+    errs = []
+    for m in text_models():
+        try:
+            res = cf_run(m, {"messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": text}],
+                             "max_tokens": 160, "temperature": 0.7})
+            p = clean_prompt(_llm_text(res))
+            if len(p) < 20 or CYR.search(p): errs.append(f"{m}: пустой/не английский ответ"); continue
+            if "photo" not in p.lower(): p = p.rstrip(". ") + ", " + STYLE
+            return p[:1500], m
+        except Exception as e:
+            errs.append(f"{m}: {e}")
+    return None, "; ".join(errs)
+
+def rubric_prompt(rubric):
+    for key, scene in RUBRIC_PROMPTS.items():
+        if key.lower() in (rubric or "").lower(): return f"{scene}, {STYLE}"
+    return f"{DEFAULT_SCENE}, {STYLE}"
+
+def gen_image(prompt):
+    model = env("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
+    res = cf_run(model, {"prompt": prompt[:2000], "steps": int(env("IMAGE_STEPS", "4"))})
+    if isinstance(res, dict): res = res.get("image") or res.get("images", [None])[0]
+    img = res if isinstance(res, (bytes, bytearray)) else base64.b64decode(res or "")
+    if len(img) < 1000 or not (img[:3] == b"\xff\xd8\xff" or img[:8] == b"\x89PNG\r\n\x1a\n" or img[:4] == b"RIFF"):
+        raise ApiError(200, "модель вернула не изображение")
+    return bytes(img)
+
+def make_visual(text, rubric):
+    """(фото|None, использованный промпт, источник промпта, список проблем)"""
+    problems = []
+    p, info = llm_prompt(text)
+    if p: src = "llm:" + info
+    else: problems.append("промпт-модель: " + info); p, src = rubric_prompt(rubric), "rubric"
+    try: return gen_image(p), p, src, problems
+    except Exception as e: problems.append(f"фото-модель: {e}")
+    if src != "rubric":
+        p2 = rubric_prompt(rubric)
+        try: return gen_image(p2), p2, "rubric(after-fail)", problems
+        except Exception as e: problems.append(f"фото-модель (запасной промпт): {e}")
+    return None, p, src, problems
+
+# ───────────────────────── план и состояние ─────────────────────────
+def load_plan(path):
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        r = csv.reader(f); next(r)
+        return [dict(n=int(x[0]), date=x[1], time=x[2], rubric=x[3], text=x[4]) for x in r if x]
+
+def load_state(path):
+    p = Path(path)
+    if p.exists(): return json.loads(p.read_text(encoding="utf-8"))
+    return {"next_index": 0, "posted_slots": [], "log": []}
+
+def save_state(path, st):
+    st["posted_slots"] = st["posted_slots"][-12:]; st["log"] = st["log"][-40:]
+    tmp = Path(str(path) + ".tmp"); tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8"); tmp.replace(path)
+
+def kyiv_now():
+    fake = env("FAKE_NOW")
+    return dt.datetime.fromisoformat(fake).replace(tzinfo=KYIV) if fake else dt.datetime.now(KYIV)
+
+def slot_for(now, force=False):
+    """Ключ слота и признак «в окне». При force: текущий слот, иначе ближайший сегодняшний, иначе None."""
+    for key, h0, h1 in SLOTS:
+        if h0 <= now.hour < h1: return f"{now:%Y-%m-%d}-{key}", True
+    if force:
+        for key, h0, h1 in SLOTS:
+            if now.hour < h0: return f"{now:%Y-%m-%d}-{key}", False
+    return None, False
+
+# ───────────────────────── команды ─────────────────────────
+def cmd_post(a):
+    plan = load_plan(a.plan); st = load_state(a.state); now = kyiv_now()
+    slot, in_window = slot_for(now, a.force)
+    say(f"Киев сейчас: {now:%Y-%m-%d %H:%M}; слот: {slot or '—'}; следующий пост: №{st['next_index'] + 1} из {len(plan)}")
+    if not a.force:
+        if not slot: say("Сейчас вне окон публикации (11:00–15:00 и 19:00–23:00 по Киеву). Ничего не делаю."); return 0
+        if slot in st["posted_slots"]: say(f"Слот {slot} уже опубликован. Ничего не делаю."); return 0
+    if st["next_index"] >= len(plan):
+        alert("🏁 План постов закончился — публиковать больше нечего."); return 0
+    row = plan[st["next_index"]]
+    if a.dry_run:
+        say(f"[dry-run] пост №{row['n']} · {row['rubric']}\n{row['text']}\nзапасной промпт: {rubric_prompt(row['rubric'])}"); return 0
+    chat = env("CHANNEL_ID")
+    if not chat: raise ApiError(0, "не задан CHANNEL_ID")
+    img, prompt, src, problems = make_visual(row["text"], row["rubric"])
+    say(f"промпт ({src}): {prompt}")
+    for p in problems: say("  проблема:", p)
+    with_photo = send_post(chat, row["text"], img)          # если упадёт — исключение, состояние не меняется
+    st["next_index"] += 1
+    if slot: st["posted_slots"].append(slot)
+    st["log"].append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                      "photo": with_photo, "prompt_src": src, "prompt": prompt})
+    save_state(a.state, st)
+    say(f"✅ пост №{row['n']} опубликован {'с фото' if with_photo else 'ТЕКСТОМ (без фото)'}")
+    if not with_photo or problems:
+        alert(f"⚠️ Пост №{row['n']} вышел {'без фото' if not with_photo else 'с фото, но были сбои'}.\n" + "\n".join(problems)[:3000])
+    return 0
+
+def cmd_test(a):
+    plan = load_plan(a.plan); st = load_state(a.state); admin = env("ADMIN_CHAT_ID")
+    if not admin: raise ApiError(0, "не задан ADMIN_CHAT_ID (ваш личный чат)")
+    picked, seen = [], set()
+    for row in plan[st["next_index"]: st["next_index"] + 60]:      # разные рубрики, чтобы увидеть разброс
+        if row["rubric"] not in seen: seen.add(row["rubric"]); picked.append(row)
+        if len(picked) >= a.count: break
+    ok = 0
+    for row in picked:
+        img, prompt, src, problems = make_visual(row["text"], row["rubric"])
+        if img: ok += 1
+        cap = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n{row['text']}"
+        if img and len(cap) <= 1024: tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", img, "image/jpeg")}, tries=3)
+        else: tg("sendMessage", {"chat_id": admin, "text": cap[:4000] + ("" if img else "\n\n❌ фото не получилось")})
+        info = f"промпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else "")
+        tg("sendMessage", {"chat_id": admin, "text": info[:4000]})
+    tg("sendMessage", {"chat_id": admin, "text": f"🧪 Тест окончен: фото получилось {ok} из {len(picked)}. Состояние плана не менялось."})
+    say(f"тест: фото {ok}/{len(picked)}"); return 0 if ok else 1
+
+def cmd_check(a):
+    bad = 0
+    def line(ok, msg):
+        nonlocal bad; bad += (not ok); say(("✅ " if ok else "❌ ") + msg)
+    for k in ("BOT_TOKEN", "CHANNEL_ID", "ADMIN_CHAT_ID", "CF_ACCOUNT_ID", "CF_API_TOKEN"):
+        line(bool(env(k)), f"секрет {k} " + ("задан" if env(k) else "НЕ ЗАДАН"))
+    me = None
+    try: me = tg("getMe"); line(True, f"бот найден: @{me.get('username')}")
+    except Exception as e: line(False, f"Telegram не принял BOT_TOKEN: {e}")
+    if me and env("CHANNEL_ID"):
+        try:
+            ch = tg("getChat", {"chat_id": env("CHANNEL_ID")}); line(True, f"канал найден: «{ch.get('title')}» ({ch.get('type')})")
+            m = tg("getChatMember", {"chat_id": env("CHANNEL_ID"), "user_id": me["id"]})
+            line(m.get("status") in ("administrator", "creator") and m.get("can_post_messages", True),
+                 f"права бота в канале: {m.get('status')}, публикация сообщений: {m.get('can_post_messages')}")
+        except Exception as e: line(False, f"канал/права: {e}")
+    if me and env("ADMIN_CHAT_ID"):
+        try: tg("sendMessage", {"chat_id": env("ADMIN_CHAT_ID"), "text": "✅ Проверка связи: бот может писать вам в личку."}); line(True, "бот пишет в ваш личный чат (проверьте Telegram)")
+        except Exception as e: line(False, f"личный чат (нажмите Start у бота): {e}")
+    if env("CF_ACCOUNT_ID") and env("CF_API_TOKEN"):
+        p, info = llm_prompt("Щука часто стоїть біля кромки очерету в очікуванні здобичі.")
+        line(bool(p), "Cloudflare: модель-«сценарист» " + (f"работает ({info})" if p else f"не ответила: {info}"))
+    say("\nИтог: " + ("всё в порядке 🎉" if not bad else f"проблем: {bad} — см. строки с ❌")); return 1 if bad else 0
+
+def cmd_whoami(a):
+    ups = tg("getUpdates", {"limit": 100, "timeout": 0}); seen = {}
+    for u in ups:
+        for k in ("message", "channel_post", "edited_message", "my_chat_member"):
+            c = (u.get(k) or {}).get("chat")
+            if c: seen[c["id"]] = c
+    if not seen: say("Обновлений нет. Откройте вашего бота в Telegram, нажмите Start, напишите ему любое слово и запустите проверку снова.")
+    for cid, c in seen.items():
+        say(f"chat id: {cid}  тип: {c.get('type')}  {c.get('title') or ''} {('@' + c['username']) if c.get('username') else ''} {c.get('first_name') or ''}".rstrip())
+    return 0
+
+def main():
+    load_env_file()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--plan", default=str(HERE / "plan_uk.csv")); ap.add_argument("--state", default=str(HERE / "state.json"))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("post"); p.add_argument("--force", action="store_true"); p.add_argument("--dry-run", action="store_true")
+    t = sub.add_parser("test"); t.add_argument("--count", type=int, default=5)
+    sub.add_parser("check"); sub.add_parser("whoami")
+    a = ap.parse_args()
+    try: return {"post": cmd_post, "test": cmd_test, "check": cmd_check, "whoami": cmd_whoami}[a.cmd](a)
+    except Exception as e:
+        say("❌ ошибка:", mask(e))
+        if a.cmd == "post" and not getattr(a, "dry_run", False): alert(f"❌ Автопостинг упал: {mask(e)}\nСостояние не менялось — следующий запуск попробует снова.")
+        return 1
+
+if __name__ == "__main__":
+    sys.exit(main())
