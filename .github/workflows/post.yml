@@ -1,0 +1,55 @@
+name: Автопост
+
+# Расписание в UTC. Киев = UTC+2 зимой и UTC+3 летом, поэтому на каждое окно по 3 запуска:
+# лишние запуски сами себя пропускают (скрипт смотрит на киевское время и на то, был ли уже пост в этом окне).
+#   утро  11:00 Киев  = 09:00 UTC зимой / 08:00 UTC летом  (+ запасные 10:07 на случай задержек GitHub)
+#   вечер 19:00 Киев  = 17:00 UTC зимой / 16:00 UTC летом  (+ запасной 18:07)
+on:
+  schedule:
+    - cron: '7 8,9,10 * * *'
+    - cron: '7 16,17,18 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Опубликовать следующий пост прямо сейчас (засчитывается как ближайшее окно)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autopost
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Публикация
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_IMAGE_MODEL: ${{ vars.CF_IMAGE_MODEL }}
+          CF_TEXT_MODELS: ${{ vars.CF_TEXT_MODELS }}
+        run: python3 autopost.py post ${{ inputs.force && '--force' || '' }}
+
+      - name: Сохранить прогресс (state.json)
+        if: always()
+        run: |
+          git config user.name "autopost-bot"
+          git config user.email "autopost-bot@users.noreply.github.com"
+          if [ -n "$(git status --porcelain -- state.json)" ]; then
+            git add state.json
+            git commit -m "state: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            for i in 1 2 3; do
+              git pull --rebase -q && git push -q && break
+              sleep 5
+            done
+          fi
