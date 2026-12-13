@@ -26,8 +26,8 @@ except Exception:                       # крайний случай: нет б
 HERE = Path(__file__).resolve().parent
 UA = "divna-rybolovlya-autopost/1.0"
 SLOTS = [("am", 11, 15), ("pm", 19, 23)]          # (ключ, с часа, до часа не включая) по Киеву
-DEFAULT_TEXT_MODELS = ("@cf/meta/llama-3.2-3b-instruct,"
-                       "@cf/meta/llama-3.1-8b-instruct-fp8-fast,"
+DEFAULT_TEXT_MODELS = ("@cf/meta/llama-3.1-8b-instruct-fp8-fast,"
+                       "@cf/meta/llama-3.2-3b-instruct,"
                        "@cf/google/gemma-4-26b-a4b-it")
 STYLE = "photorealistic photo, natural light, sharp focus, high detail"
 RUBRIC_PROMPTS = {   # запасные описания, если модель-«сценарист» недоступна
@@ -45,12 +45,71 @@ RUBRIC_PROMPTS = {   # запасные описания, если модель-
 }
 DEFAULT_SCENE = "fishing rod on a quiet lake shore at sunrise, mist over the water"
 SYSTEM_PROMPT = (
-    "You write prompts for a text-to-image model. The user gives a short fishing fact in Ukrainian. "
-    "Reply with ONE English paragraph of at most 55 words and nothing else: a concrete, realistic photograph "
-    "that illustrates the fact, naming the fish species, tackle, water body, season and light that the fact implies. "
-    "Prefer fish, tackle and landscapes. No people's faces, no text, letters, logos, charts or diagrams. "
-    "No preface, no quotes."
+    "You write prompts for a text-to-image model. The user message has a short fishing fact in Ukrainian "
+    "and sometimes 'Hints' with the exact English names of fish and tackle it mentions. "
+    "Reply with ONE English paragraph of at most 45 words and nothing else: one concrete photograph that illustrates the fact. "
+    "Rules: describe only what a camera would see (subject, water, light, close-up or wide). "
+    "Use the exact English names from the hints. "
+    "Do NOT invent places, countries, seasons, species or objects that the fact does not mention. "
+    "Do NOT retell the fact or explain mechanisms. "
+    "If the fact is abstract, show the typical scene for it: the fish, the lure, or a calm lake or river. "
+    "No people, text, logos or diagrams. No preface, no quotes."
 )
+FEWSHOT = [
+    {"role": "user", "content": "Fact: Щука стоїть у засідці біля очерету й різко атакує здобич.\nHints (use these exact English names): щука = northern pike"},
+    {"role": "assistant", "content": "A northern pike motionless among green reeds in clear shallow water, sunlight streaming through the water, small fish nearby, underwater photo."},
+    {"role": "user", "content": "Fact: Блешня «in-line» починає обертатися в ту саму мить, коли торкається води.\nHints (use these exact English names): блешня = spoon lure"},
+    {"role": "assistant", "content": "A shiny silver spoon lure spinning just below the surface of a calm river, small ripples and droplets around it, soft morning light, close-up."},
+]
+
+# Словарь: название в тексте поста -> точное английское название. Бот сам подставляет его модели и проверяет ответ.
+NLB, NLA = "(?<![а-яіїєґ])", "(?![а-яіїєґ])"
+SPECIES = [  # (как называем по-украински, по-английски, регулярное выражение)
+    ("сом", "wels catfish", r"сом(?:а|у|і|ом|ові|ів|и|ам|ами|ик\w*)?"), ("щука", "northern pike", r"щук\w*"),
+    ("окунь", "perch", r"окун\w*"), ("короп", "common carp", r"короп\w*"), ("судак", "zander", r"судак\w*"),
+    ("лящ", "bream", r"лящ\w*"), ("плотва", "roach", r"плотв\w*"), ("карась", "crucian carp", r"карас\w*"),
+    ("форель", "trout", r"форел\w*"), ("лосось", "salmon", r"лосос\w*"), ("харіус", "grayling", r"харіус\w*"),
+    ("налим", "burbot", r"налим\w*|минь|мин(?:я|ю|ем)"), ("лин", "tench", r"лин(?:а|у|ом|ів|и|ам|ами|ові)?"),
+    ("жерех", "asp", r"жерех\w*"), ("голавль", "chub", r"голавл\w*"), ("йорж", "ruffe", r"йорж\w*"),
+    ("вугор", "eel", r"вугор\w*"), ("осетер", "sturgeon", r"осетр\w*|осетер\w*"), ("верховодка", "bleak", r"уклей\w*|верховодк\w*"),
+    ("товстолоб", "silver carp", r"товстолоб\w*"),
+]
+TACKLE = [
+    ("блешня", "spoon lure", r"блешн\w*"), ("воблер", "minnow crankbait", r"воблер\w*"),
+    ("балансир", "ice-fishing balancer lure", r"балансир\w*"), ("мормишка", "ice-fishing jig", r"мормишк\w*"),
+    ("джиг", "jig head with a soft plastic lure", r"джиг\w*|силікон\w*"), ("поплавок", "fishing float", r"поплав\w*"),
+    ("фідер", "feeder rod with a feeder basket", r"фідер\w*"), ("котушка", "fishing reel", r"котушк\w*"),
+    ("волосінь", "monofilament fishing line", r"волосін\w*"), ("шнур", "braided fishing line", r"шнур\w*"),
+    ("гачок", "fishing hook", r"гачк\w*|гачок"), ("прикормка", "groundbait", r"прикорм\w*"),
+    ("спінінг", "spinning rod", r"спінінг\w*"), ("ехолот", "fish finder", r"ехолот\w*"),
+]
+FORBIDDEN = {  # слово в английском промпте -> корень в украинском тексте, без которого оно считается выдумкой
+    "shark": "акул", "hammerhead": "молот", "whale": "кит", "dolphin": "дельфін", "caribbean": "кариб", "tropical": "тропіч",
+    "coral": "корал", "crocodile": "крокодил", "alligator": "алігатор", "octopus": "восьминіг", "squid": "кальмар",
+    "jellyfish": "медуз", "ocean": "океан",
+}
+
+def find_terms(table, text, limit=2):
+    found = []
+    for ua, en, rx in table:
+        m = re.search(NLB + "(?:" + rx + ")" + NLA, text, re.I)
+        if m: found.append((m.start(), ua, en))
+    return [(u, e) for _, u, e in sorted(found)][:limit]
+
+def reject_reason(p, text):
+    if len(p) < 20: return "пустой ответ"
+    if CYR.search(p): return "не английский"
+    low = p.lower()
+    for en, ua in FORBIDDEN.items():
+        if re.search(r"\b" + en, low) and not re.search(ua, text, re.I): return f"выдумка: {en}"
+    return None
+
+def enforce_species(p, species):
+    """Если модель потеряла рыбу из поста — ставим её название в начало промпта."""
+    for _, en in species:
+        key = en.split()[-1].lower()
+        if key not in p.lower(): p = f"{en}, " + p
+    return p
 
 # ───────────────────────── утилиты ─────────────────────────
 def say(*a): print(*a, flush=True)
@@ -175,18 +234,30 @@ def clean_prompt(s):
 
 def llm_prompt(text):
     """Английский промпт из украинского текста поста. Возвращает (prompt, model) или (None, ошибки)."""
+    sp, tk = find_terms(SPECIES, text, 2), find_terms(TACKLE, text, 2)
+    hints = [f"{u} = {e}" for u, e in (sp + tk)][:3]
+    user = f"Fact: {text}" + (f"\nHints (use these exact English names): {'; '.join(hints)}" if hints else "")
+    msgs = [{"role": "system", "content": SYSTEM_PROMPT}] + FEWSHOT + [{"role": "user", "content": user}]
     errs = []
     for m in text_models():
         try:
-            res = cf_run(m, {"messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": text}],
-                             "max_tokens": 160, "temperature": 0.7})
+            res = cf_run(m, {"messages": msgs, "max_tokens": 140, "temperature": 0.4})
             p = clean_prompt(_llm_text(res))
-            if len(p) < 20 or CYR.search(p): errs.append(f"{m}: пустой/не английский ответ"); continue
+            bad = reject_reason(p, text)
+            if bad: errs.append(f"{m}: {bad}"); continue
+            p = enforce_species(p, sp)
             if "photo" not in p.lower(): p = p.rstrip(". ") + ", " + STYLE
             return p[:1500], m
         except Exception as e:
             errs.append(f"{m}: {e}")
     return None, "; ".join(errs)
+
+def template_prompt(text, rubric):
+    """Запасной промпт без модели: из найденных в тексте рыбы/снасти, иначе по рубрике. Возвращает (prompt, вид)."""
+    sp, tk = find_terms(SPECIES, text, 1), find_terms(TACKLE, text, 1)
+    if sp: return f"a {sp[0][1]} in clear freshwater, underwater photo, {STYLE}", "template"
+    if tk: return f"a {tk[0][1]} on a wooden pier beside calm water, close-up, {STYLE}", "template"
+    return rubric_prompt(rubric), "rubric"
 
 def rubric_prompt(rubric):
     for key, scene in RUBRIC_PROMPTS.items():
@@ -207,12 +278,13 @@ def make_visual(text, rubric):
     problems = []
     p, info = llm_prompt(text)
     if p: src = "llm:" + info
-    else: problems.append("промпт-модель: " + info); p, src = rubric_prompt(rubric), "rubric"
+    else:
+        problems.append("промпт-модель: " + info); p, kind = template_prompt(text, rubric); src = kind
     try: return gen_image(p), p, src, problems
     except Exception as e: problems.append(f"фото-модель: {e}")
-    if src != "rubric":
-        p2 = rubric_prompt(rubric)
-        try: return gen_image(p2), p2, "rubric(after-fail)", problems
+    if src.startswith("llm:"):
+        p2, kind = template_prompt(text, rubric)
+        try: return gen_image(p2), p2, kind + "(after-fail)", problems
         except Exception as e: problems.append(f"фото-модель (запасной промпт): {e}")
     return None, p, src, problems
 
@@ -312,7 +384,7 @@ def cmd_check(a):
         try: tg("sendMessage", {"chat_id": env("ADMIN_CHAT_ID"), "text": "✅ Проверка связи: бот может писать вам в личку."}); line(True, "бот пишет в ваш личный чат (проверьте Telegram)")
         except Exception as e: line(False, f"личный чат (нажмите Start у бота): {e}")
     if env("CF_ACCOUNT_ID") and env("CF_API_TOKEN"):
-        p, info = llm_prompt("Щука часто стоїть біля кромки очерету в очікуванні здобичі.")
+        p, info = llm_prompt("Сом годинами стоїть у засідці біля колоди в глибокій ямі.")
         line(bool(p), "Cloudflare: модель-«сценарист» " + (f"работает ({info})" if p else f"не ответила: {info}"))
     say("\nИтог: " + ("всё в порядке 🎉" if not bad else f"проблем: {bad} — см. строки с ❌")); return 1 if bad else 0
 
