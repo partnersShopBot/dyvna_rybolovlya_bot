@@ -4,8 +4,8 @@
 Один запуск = максимум один пост. Расписание задаёт GitHub Actions (cron),
 а здесь — «ворота»: пост выходит только в окнах 11:00–15:00 и 19:00–23:00 по Киеву,
 и только один раз на окно. Если в посте названа рыба, бот берёт НАСТОЯЩЕЕ фото этой рыбы
-из Wikimedia Commons и iNaturalist (вид подтверждён сообществом), но только такое, которое можно публиковать
-без подписи (CC0 / общественное достояние). Если такого фото нет, рисуется спокойный пейзаж без рыбы. Остальные посты: бесплатная модель Cloudflare
+из Wikimedia Commons, но только такое, которое можно публиковать без подписи (CC0 / общественное достояние).
+Если такого фото нет, рисуется спокойный пейзаж без рыбы. Остальные посты: бесплатная модель Cloudflare
 пишет описание сцены, вторая рисует картинку (рыбы в картинках не рисуем). Под фото идёт только текст поста.
 
 Только стандартная библиотека Python 3.9+. Команды:
@@ -28,7 +28,7 @@ except Exception:                       # крайний случай: нет б
 
 HERE = Path(__file__).resolve().parent
 UA = "divna-rybolovlya-autopost/1.0"
-DEFAULT_PHOTO_MODE = "real"       # "real" — настоящие фото рыб без подписи, если есть; "off" — всегда пейзаж
+DEFAULT_PHOTO_MODE = "wiki"       # "wiki" — настоящие фото рыб без подписи, если есть; "off" — всегда пейзаж
 SLOTS = [("am", 11, 15), ("pm", 19, 23)]          # (ключ, с часа, до часа не включая) по Киеву
 DEFAULT_TEXT_MODELS = ("@cf/meta/llama-3.1-8b-instruct-fp8-fast,"
                        "@cf/meta/llama-3.2-3b-instruct,"
@@ -322,9 +322,7 @@ def blocklist():
     if p.exists():
         for line in p.read_text(encoding="utf-8").splitlines():
             line = line.split("#", 1)[0].strip()
-            if not line: continue
-            if line.lower().startswith("inat:"): out.add("inat:" + line[5:].strip())
-            else: out.add(("File:" + re.sub(r"^(?:file|файл):", "", line, flags=re.I).strip()).replace("_", " ").lower())
+            if line: out.add(("File:" + re.sub(r"^(?:file|файл):", "", line, flags=re.I).strip()).replace("_", " ").lower())
     return out
 
 def _meta(ii, key):
@@ -351,7 +349,7 @@ def check_photo(ii, title, en, is_lead, why=None):
     if re.match(r"^(?:unknown|anonymous|own work)$", artist, re.I): artist = ""
     return {"title": title, "url": ii.get("thumburl") or ii.get("url"), "page": ii.get("descriptionurl") or ii.get("descriptionshorturl") or "",
             "artist": artist[:70], "license": lic, "license_url": _meta(ii, "LicenseUrl"),
-            "src": "wiki", "score": (2 if PHOTO_QUALITY.search(cats) else 0) + (1 if is_lead else 0) + (w >= 1600) * 0.5, "lead": is_lead}
+            "score": (2 if PHOTO_QUALITY.search(cats) else 0) + (1 if is_lead else 0) + (w >= 1600) * 0.5, "lead": is_lead}
 
 def photo_pool(en):
     """(подходящие свободные фото из статьи Википедии про этот вид, счётчик причин отсева). Бросает ApiError при сбое сети."""
@@ -379,58 +377,11 @@ def photo_pool(en):
     pool.sort(key=lambda c: -c["score"])        # sort стабилен: при равенстве остаётся порядок статьи
     return pool[:8], dict(Counter(why))
 
-INAT_NAMES = {  # научные названия для iNaturalist
-    "wels catfish": "Silurus glanis", "northern pike": "Esox lucius", "perch": "Perca fluviatilis", "common carp": "Cyprinus carpio",
-    "zander": "Sander lucioperca", "bream": "Abramis brama", "roach": "Rutilus rutilus", "crucian carp": "Carassius carassius",
-    "trout": "Salmo trutta", "brown trout": "Salmo trutta", "rainbow trout": "Oncorhynchus mykiss", "salmon": "Salmo salar",
-    "grayling": "Thymallus thymallus", "burbot": "Lota lota", "tench": "Tinca tinca", "asp": "Aspius aspius", "chub": "Squalius cephalus",
-    "ruffe": "Gymnocephalus cernua", "eel": "Anguilla anguilla", "sturgeon": "Acipenser", "bleak": "Alburnus alburnus",
-    "silver carp": "Hypophthalmichthys molitrix",
-}
-INAT_BAD = re.compile(r"\bdead\b|market|\bcook|fillet|fried|grill|smoked|sushi|restaurant|aquarium|\btank\b|taxiderm|skelet|skull|bones?\b|fossil|stuffed|"
-                      r"mount(?:ed)?\b|drawing|\blure\b|\bplate\b|dish\b|\bfood\b|caught in a net|\bnet\b|roadkill|carcass", re.I)
-
-def inat_pool(en):
-    """(фото с iNaturalist, счётчик причин отсева). Только «исследовательский» уровень (вид подтвердило сообщество), только CC0 — подпись не нужна."""
-    sci = INAT_NAMES.get(en)
-    if not sci: return [], {}
-    q = {"taxon_name": sci, "quality_grade": "research", "photo_license": "cc0", "photos": "true", "captive": "false",
-         "order_by": "votes", "order": "desc", "per_page": "40"}
-    _, raw, _ = http("GET", env("INAT_API_BASE", "https://api.inaturalist.org/v1") + "/observations?" + urllib.parse.urlencode(q),
-                     {"User-Agent": wiki_ua(), "Accept": "application/json"}, tries=3)
-    block, why, pool = blocklist(), [], []
-    for o in json.loads(raw).get("results", []):
-        ph = (o.get("photos") or [None])[0]
-        if not ph or not ph.get("url"): why.append("нет фото"); continue
-        if (ph.get("license_code") or "").lower() != "cc0": why.append("лицензия"); continue
-        if (o.get("taxon") or {}).get("name", "").split()[:1] != sci.split()[:1]: why.append("не та рыба"); continue
-        dead = any(((a.get("controlled_value") or {}).get("label") or "").lower() == "dead" for a in (o.get("annotations") or []))
-        if dead or INAT_BAD.search(" ".join([o.get("description") or "", " ".join(o.get("tags") or [])])): why.append("мёртвая рыба или блюдо"); continue
-        d = ph.get("original_dimensions") or {}; w, h = d.get("width") or 0, d.get("height") or 0
-        if w and h and (w < 800 or h < 500 or not (0.6 <= w / h <= 2.4)): why.append("размер"); continue
-        if f"inat:{o.get('id')}" in block: why.append("в photo_blocklist.txt"); continue
-        url = re.sub(r"/(?:square|small|medium|thumb)\.", "/large.", ph["url"])
-        if not re.search(r"\.jpe?g$", url, re.I) or not url.startswith("http"): why.append("не JPEG"); continue
-        pool.append({"title": f"iNaturalist {o.get('id')}", "url": url, "page": f"https://www.inaturalist.org/observations/{o.get('id')}",
-                     "license": "CC0", "src": "inat", "score": o.get("faves_count") or 0})
-    return pool[:15], dict(Counter(why))
-
-def all_photos(en):
-    """Фото без подписи из всех источников: сначала Wikimedia Commons, потом iNaturalist. Бросает ApiError, если упали ВСЕ источники."""
-    pool, why, errs = [], {}, []
-    for name, fn in (("Wikimedia", photo_pool), ("iNaturalist", inat_pool)):
-        try:
-            p, w = fn(en); pool += p
-            for k, v in w.items(): why[f"{name}: {k}"] = v
-        except Exception as e: errs.append(f"{name}: {e}"); say("источник фото недоступен:", errs[-1])
-    if not pool and errs: raise ApiError(0, "; ".join(errs))
-    return pool, why
-
 def wiki_photo(en, n):
     """(jpeg, пояснение) или (None, причина). Бросает ApiError при сбое сети/скачивания. Фото чередуются по номеру поста."""
     if en not in WIKI_TITLES: return None, "для этого вида нет статьи"
-    pool, why = all_photos(en)
-    if not pool: return None, f"фото без подписи для «{WIKI_TITLES[en]}» нет" + (f" (отсеяно: {', '.join(f'{k} — {v}' for k, v in why.items())})" if why else "")
+    pool, why = photo_pool(en)
+    if not pool: return None, f"в статье «{WIKI_TITLES[en]}» нет фото без подписи" + (f" (отсеяно: {', '.join(f'{k} — {v}' for k, v in why.items())})" if why else "")
     start, last = (n - 1) % len(pool), None
     for k in range(min(3, len(pool))):
         c = pool[(start + k) % len(pool)]
@@ -473,10 +424,10 @@ def make_visual(text, rubric, n=0):
         if env("PHOTO_MODE", DEFAULT_PHOTO_MODE) != "off":
             try:
                 img, note = wiki_photo(en, n)
-                if img: return img, note, "photo:" + WIKI_TITLES[en], problems
+                if img: return img, note, "wiki:" + WIKI_TITLES[en], problems
                 why = note; say("фото без подписи не найдено:", note)
             except Exception as e:
-                why = f"сбой: {e}"; problems.append(f"настоящее фото: {e}")
+                why = f"сбой: {e}"; problems.append(f"фото Wikipedia: {e}")
         p = scene_prompt(en, n)
         try: return gen_image(p), p + f"\n(настоящего фото без подписи не было: {why})", "scene", problems
         except Exception as e: problems.append(f"фото-модель: {e}")
@@ -537,7 +488,7 @@ def cmd_post(a):
     chat = env("CHANNEL_ID")
     if not chat: raise ApiError(0, "не задан CHANNEL_ID")
     img, prompt, src, problems = make_visual(row["text"], row["rubric"], row["n"])
-    say(f"{'фото' if src.startswith('photo:') else 'промпт'} ({src}): {prompt}")
+    say(f"{'фото' if src.startswith('wiki:') else 'промпт'} ({src}): {prompt}")
     for p in problems: say("  проблема:", p)
     with_photo = send_post(chat, row["text"], img)          # если упадёт — исключение, состояние не меняется
     st["next_index"] += 1
@@ -568,7 +519,7 @@ def cmd_test(a):
         if img: ok += 1
         cap = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n{row['text']}" + ("" if img else "\n\n❌ фото не получилось")
         send_post(admin, cap, img)
-        if src.startswith("photo:"): info = f"📷 настоящее фото без подписи ({src[6:]}):\n{prompt}"
+        if src.startswith("wiki:"): info = f"📷 настоящее фото без подписи ({src[5:]}):\n{prompt}"
         elif src == "scene": info = f"🌅 фото рыбы без подписи не нашлось, нарисован пейзаж:\n{prompt}"
         else: info = f"🎨 рисунок нейросети, промпт ({src}):\n{prompt}"
         if problems: info += "\n\nпроблемы:\n" + "\n".join(problems)
@@ -603,12 +554,10 @@ def cmd_check(a):
             have, none, seen = [], [], set()
             for ua, en, _ in SPECIES:
                 if WIKI_TITLES[en] in seen: continue
-                seen.add(WIKI_TITLES[en]); pool, _ = all_photos(en)
-                if pool: have.append(f"{ua} ({sum(c['src'] == 'wiki' for c in pool)}+{sum(c['src'] == 'inat' for c in pool)})")
-                else: none.append(ua)
-            line(True, f"Фото без подписи (Wikimedia + iNaturalist) есть у {len(have)} из {len(seen)} видов рыб: " + (", ".join(have) or "—"))
+                seen.add(WIKI_TITLES[en]); pool, _ = photo_pool(en); (have if pool else none).append(f"{ua} ({len(pool)})" if pool else ua)
+            line(True, f"Wikipedia отвечает. Фото без подписи есть у {len(have)} из {len(seen)} видов рыб: " + (", ".join(have) or "—"))
             if none: say("   Нет фото без подписи (для них будет пейзаж): " + ", ".join(none))
-        except Exception as e: line(False, f"источники фото недоступны: {e}")
+        except Exception as e: line(False, f"Wikipedia недоступна: {e}")
     say("\nИтог: " + ("всё в порядке 🎉" if not bad else f"проблем: {bad} — см. строки с ❌")); return 1 if bad else 0
 
 def cmd_whoami(a):
