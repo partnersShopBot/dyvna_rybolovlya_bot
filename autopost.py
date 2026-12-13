@@ -74,6 +74,28 @@ SPECIES = [  # (как называем по-украински, по-англи
     ("вугор", "eel", r"вугор\w*"), ("осетер", "sturgeon", r"осетр\w*|осетер\w*"), ("верховодка", "bleak", r"уклей\w*|верховодк\w*"),
     ("товстолоб", "silver carp", r"товстолоб\w*"),
 ]
+LOOK = {  # как выглядит рыба (в промпт для рисующей модели) и слова, по которым видно, что описание уже есть
+    "wels catfish": ("smooth scaleless dark olive-brown mottled skin, a broad flat head, a very wide mouth and long whisker-like barbels around the mouth", r"barbel|whisker"),
+    "northern pike": ("a long torpedo-shaped body, olive-green with pale yellow spots, a flat duck-bill snout and a mouth full of sharp teeth", r"duck|snout"),
+    "perch": ("dark vertical stripes on a green-gold body, a spiny dorsal fin and bright red-orange fins", r"stripe|red-orange"),
+    "common carp": ("a deep golden-bronze body with large scales and two pairs of barbels at the mouth", r"barbel|large scales"),
+    "zander": ("an elongated grey-green body with dark vertical bars, a pointed head, large glassy eyes and sharp teeth", r"glassy|bars"),
+    "bream": ("a tall flat silver-bronze body, a small mouth and a long anal fin", r"tall|flat"),
+    "roach": ("a silver body with a red eye and red-orange fins", r"red"),
+    "crucian carp": ("a deep rounded golden body without barbels and a long dorsal fin", r"golden|rounded"),
+    "trout": ("a sleek body covered in dark and red spots with a pale belly", r"spot"),
+    "salmon": ("a sleek silver body with small dark spots and a strong tail", r"spot|silver"),
+    "grayling": ("a silvery-grey body with a large sail-like dorsal fin", r"sail"),
+    "burbot": ("an elongated eel-like mottled brown body, a flat head and a single barbel on the chin", r"barbel|mottled"),
+    "tench": ("a thick dark olive-green body with tiny scales, red eyes and rounded fins", r"olive|red eye"),
+    "asp": ("a long silver body with a large upturned mouth and reddish fins", r"upturned"),
+    "chub": ("a thick silvery body with large dark-edged scales and a wide blunt head", r"blunt|dark-edged"),
+    "ruffe": ("a small spiny brownish-green body with dark speckles", r"spiny|speckle"),
+    "eel": ("a long snake-like body with smooth dark skin", r"snake"),
+    "sturgeon": ("a long body with rows of bony plates, a shovel-shaped snout and barbels under the snout", r"plates|shovel"),
+    "bleak": ("a small slim silvery body", r"slim"),
+    "silver carp": ("a deep silvery body with a large head and low-set eyes", r"low-set|large head"),
+}
 TACKLE = [
     ("блешня", "spoon lure", r"блешн\w*"), ("воблер", "minnow crankbait", r"воблер\w*"),
     ("балансир", "ice-fishing balancer lure", r"балансир\w*"), ("мормишка", "ice-fishing jig", r"мормишк\w*"),
@@ -105,10 +127,13 @@ def reject_reason(p, text):
     return None
 
 def enforce_species(p, species):
-    """Если модель потеряла рыбу из поста — ставим её название в начало промпта."""
+    """Гарантируем в промпте рыбу из поста и её внешность (рисующая модель иначе рисует «рыбу вообще»)."""
     for _, en in species:
         key = en.split()[-1].lower()
         if key not in p.lower(): p = f"{en}, " + p
+        look = LOOK.get(en)
+        if look and not re.search(look[1], p.lower()):
+            p = p.rstrip(". ") + f". The {en} has {look[0]}."
     return p
 
 # ───────────────────────── утилиты ─────────────────────────
@@ -235,7 +260,7 @@ def clean_prompt(s):
 def llm_prompt(text):
     """Английский промпт из украинского текста поста. Возвращает (prompt, model) или (None, ошибки)."""
     sp, tk = find_terms(SPECIES, text, 2), find_terms(TACKLE, text, 2)
-    hints = [f"{u} = {e}" for u, e in (sp + tk)][:3]
+    hints = [f"{u} = {e}" + (f" ({LOOK[e][0]})" if e in LOOK else "") for u, e in (sp + tk)][:3]
     user = f"Fact: {text}" + (f"\nHints (use these exact English names): {'; '.join(hints)}" if hints else "")
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}] + FEWSHOT + [{"role": "user", "content": user}]
     errs = []
@@ -255,7 +280,9 @@ def llm_prompt(text):
 def template_prompt(text, rubric):
     """Запасной промпт без модели: из найденных в тексте рыбы/снасти, иначе по рубрике. Возвращает (prompt, вид)."""
     sp, tk = find_terms(SPECIES, text, 1), find_terms(TACKLE, text, 1)
-    if sp: return f"a {sp[0][1]} in clear freshwater, underwater photo, {STYLE}", "template"
+    if sp:
+        en = sp[0][1]; look = LOOK.get(en)
+        return f"a {en}" + (f" with {look[0]}" if look else "") + f", in clear freshwater, underwater photo, {STYLE}", "template"
     if tk: return f"a {tk[0][1]} on a wooden pier beside calm water, close-up, {STYLE}", "template"
     return rubric_prompt(rubric), "rubric"
 
