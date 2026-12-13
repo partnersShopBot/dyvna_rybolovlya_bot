@@ -296,9 +296,30 @@ def rubric_prompt(rubric):
         if key.lower() in (rubric or "").lower(): return f"{scene}, {STYLE}"
     return f"{DEFAULT_SCENE}, {STYLE}"
 
+DEFAULT_IMAGE_MODEL = "@cf/leonardo/lucid-origin"   # FLUX schnell рыб рисует плохо; Lucid Origin сильнее, но дороже (≈2,8 тыс. нейронов за картинку)
+IMG_SIZE = 1024
+
+def image_model(): return env("CF_IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
+
+def image_params(model, prompt):
+    """Параметры рисующей модели: у FLUX свои (steps ≤ 8), у Leonardo (Lucid Origin, Phoenix) — размер и num_steps."""
+    if "flux" in model: return {"prompt": prompt[:2000], "steps": int(env("IMAGE_STEPS", "8"))}
+    n = int(env("IMAGE_STEPS", "20"))
+    p = {"prompt": prompt[:2000], "width": IMG_SIZE, "height": IMG_SIZE, "num_steps": n}
+    if "lucid" in model: p["steps"] = n                  # в схеме Lucid Origin есть оба поля; шлём оба с одним значением
+    return p
+
+def image_cost(model):
+    """Примерная цена одной картинки в «нейронах» Cloudflare (по прайсу; 0 — неизвестная модель)."""
+    tiles = (IMG_SIZE // 512) ** 2
+    if "flux" in model: return round(4.8 * tiles + 9.6 * int(env("IMAGE_STEPS", "8")))
+    if "lucid" in model: return 636 * tiles + 12 * int(env("IMAGE_STEPS", "20"))
+    if "phoenix" in model: return 530 * tiles + 10 * int(env("IMAGE_STEPS", "20"))
+    return 0
+
 def gen_image(prompt):
-    model = env("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
-    res = cf_run(model, {"prompt": prompt[:2000], "steps": int(env("IMAGE_STEPS", "8"))})
+    model = image_model()
+    res = cf_run(model, image_params(model, prompt))
     if isinstance(res, dict): res = res.get("image") or res.get("images", [None])[0]
     img = res if isinstance(res, (bytes, bytearray)) else base64.b64decode(res or "")
     if len(img) < 1000 or not (img[:3] == b"\xff\xd8\xff" or img[:8] == b"\x89PNG\r\n\x1a\n" or img[:4] == b"RIFF"):
@@ -380,10 +401,14 @@ def cmd_post(a):
 def cmd_test(a):
     plan = load_plan(a.plan); st = load_state(a.state); admin = env("ADMIN_CHAT_ID")
     if not admin: raise ApiError(0, "не задан ADMIN_CHAT_ID (ваш личный чат)")
+    cost = image_cost(image_model()); count = a.count
+    if cost: count = max(1, min(a.count, 9000 // cost))           # бесплатный лимит Cloudflare — 10 000 нейронов в сутки
+    if count < a.count:
+        tg("sendMessage", {"chat_id": admin, "text": f"ℹ️ Одна картинка ≈ {cost} нейронов, а бесплатный лимит Cloudflare — 10 000 в сутки. Присылаю {count} пробных поста вместо {a.count}, чтобы не выбить лимит."})
     picked, seen = [], set()
     for row in plan[st["next_index"]: st["next_index"] + 60]:      # разные рубрики, чтобы увидеть разброс
         if row["rubric"] not in seen: seen.add(row["rubric"]); picked.append(row)
-        if len(picked) >= a.count: break
+        if len(picked) >= count: break
     ok = 0
     for row in picked:
         img, prompt, src, problems = make_visual(row["text"], row["rubric"])
