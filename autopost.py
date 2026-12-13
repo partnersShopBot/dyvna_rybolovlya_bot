@@ -402,13 +402,21 @@ def cmd_test(a):
     plan = load_plan(a.plan); st = load_state(a.state); admin = env("ADMIN_CHAT_ID")
     if not admin: raise ApiError(0, "не задан ADMIN_CHAT_ID (ваш личный чат)")
     cost = image_cost(image_model()); count = a.count
-    if cost: count = max(1, min(a.count, 9000 // cost))           # бесплатный лимит Cloudflare — 10 000 нейронов в сутки
+    if cost: count = max(1, min(a.count, 6000 // cost))           # тест тратит не больше ~6 000 из 10 000 бесплатных нейронов в сутки
     if count < a.count:
-        tg("sendMessage", {"chat_id": admin, "text": f"ℹ️ Одна картинка ≈ {cost} нейронов, а бесплатный лимит Cloudflare — 10 000 в сутки. Присылаю {count} пробных поста вместо {a.count}, чтобы не выбить лимит."})
-    picked, seen = [], set()
-    for row in plan[st["next_index"]: st["next_index"] + 60]:      # разные рубрики, чтобы увидеть разброс
-        if row["rubric"] not in seen: seen.add(row["rubric"]); picked.append(row)
+        tg("sendMessage", {"chat_id": admin, "text": f"ℹ️ Одна картинка ≈ {cost} нейронов, а бесплатный лимит Cloudflare — 10 000 в сутки. Присылаю пробных постов: {count} вместо {a.count}, чтобы не выбить лимит."})
+    window = plan[st["next_index"]: st["next_index"] + 400]
+    n_fish = count if count <= 2 else 3
+    picked, species = [], set()
+    for row in window:                       # сначала посты про рыб (про разные виды): рыбу нейросети рисовать труднее всего
+        if len(picked) >= n_fish: break
+        sp = find_terms(SPECIES, row["text"], 1)
+        if sp and sp[0][1] not in species: species.add(sp[0][1]); picked.append(row)
+    seen = {r["rubric"] for r in picked}
+    for row in window[:60]:                  # остальные — из разных рубрик, чтобы увидеть разброс
         if len(picked) >= count: break
+        if row["rubric"] not in seen: seen.add(row["rubric"]); picked.append(row)
+    picked.sort(key=lambda r: int(r["n"]))
     ok = 0
     for row in picked:
         img, prompt, src, problems = make_visual(row["text"], row["rubric"])
