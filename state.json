@@ -1,7 +1,8 @@
 {
- "next_index": 1,
+ "next_index": 2,
  "posted_slots": [
-  "2026-12-13-am"
+  "2026-12-13-am",
+  "2026-12-14-pm"
  ],
  "log": [
   {
@@ -11,6 +12,14 @@
    "photo": true,
    "prompt_src": "llm:@cf/meta/llama-3.1-8b-instruct-fp8-fast",
    "prompt": "A dense bed of water lilies and algae in a lake, sunlight fading below the horizon, the plants' leaves and stems silhouetted against a darkening sky, water's surface calm, photorealistic photo, natural light, sharp focus, high detail"
+  },
+  {
+   "n": 2,
+   "slot": "2026-12-14-pm",
+   "at": "2026-12-14T18:36:43+00:00",
+   "photo": true,
+   "prompt_src": "llm:@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+   "prompt": "A calm lake with a visible temperature gradient, warm water with minimal dissolved oxygen near the surface, and cooler water with more oxygen near the thermocline, where a school of trout swim, photorealistic photo, natural light, sharp focus, high detail"
   }
  ]
 }
