@@ -71,9 +71,15 @@ SPECIES = [  # (как называем по-украински, по-англи
     ("райдужна форель", "rainbow trout", r"райдужн\w*\s+форел\w*"), ("струмкова форель", "brown trout", r"(?:струмков\w*|озерн\w*)\s+форел\w*|кумж\w*"),
     ("форель", "trout", r"форел\w*"), ("лосось", "salmon", r"лосос\w*"), ("харіус", "grayling", r"харіус\w*"),
     ("налим", "burbot", r"налим\w*|минь|мин(?:я|ю|ем)"), ("лин", "tench", r"лин(?:а|у|ом|ів|и|ам|ами|ові)?"),
-    ("жерех", "asp", r"жерех\w*"), ("голавль", "chub", r"голавл\w*"), ("йорж", "ruffe", r"йорж\w*"),
-    ("вугор", "eel", r"вугор\w*"), ("осетер", "sturgeon", r"осетр\w*|осетер\w*"), ("верховодка", "bleak", r"уклей\w*|верховодк\w*"),
+    ("жерех", "asp", r"жерех\w*"), ("голавль", "chub", r"голавл\w*|головень|головн(?:я|ю|ем|ів|ям|ями)"), ("йорж", "ruffe", r"йорж\w*"),
+    ("вугор", "eel", r"вугор\w*"), ("осетер", "sturgeon", r"осетр\w*|осетер\w*"), ("верховодка", "bleak", r"уклей\w*|уклій\w*|верховодк\w*"),
     ("товстолоб", "silver carp", r"товстолоб\w*"),
+    ("сазан", "wild carp", r"сазан\w*"), ("білий амур", "grass carp", r"(?:білий|білого|білому|білим|білі|білих|білими)\s+амур\w*"),
+    ("густера", "white bream", r"густер\w*"), ("бичок", "round goby", r"бич(?:ок|к\w*)"), ("чехонь", "sabrefish", r"чехон\w*"),
+    ("язь", "ide", r"(?<!м['’ʼ`])яз(?:ь|я|ю|ем|і|ів|ям|ями)"), ("марена", "common barbel", r"марен\w*"), ("пічкур", "gudgeon", r"пічкур\w*"),
+    ("берш", "volga pikeperch", r"берш\w*"), ("в'юн", "weatherfish", r"в['’ʼ`]?юн\w*"), ("краснопірка", "rudd", r"краснопір\w*"),
+    ("підлящик", "blue bream", r"підлящик\w*"), ("стерлядь", "sterlet", r"стерляд\w*"), ("гірчак", "bitterling", r"гірчак\w*"),
+    ("рибець", "vimba", r"рибец\w*|рибц\w*"),
 ]
 LOOK = {  # внешность рыбы (в промпт для рисующей модели; сверено с Wikipedia, FWS/MDC, FishBase) и слова, по которым видно, что описание уже есть
     "wels catfish": ("very slimy scaleless dark green-brown mottled skin with a pale yellowish-white belly, a broad flat head with very small eyes, a very large mouth, exactly two long barbels on the upper jaw and four shorter barbels on the lower jaw, a very long anal fin running to the tail and a small dorsal fin set far forward", r"barbel|whisker"),
@@ -97,6 +103,21 @@ LOOK = {  # внешность рыбы (в промпт для рисующей
     "eel": ("a long snake-like body with tough slimy skin, dark olive-brown on the back and yellowish on the belly, small round eyes, small pectoral fins and one continuous fin running from the back around the tail to the belly", r"snake"),
     "sturgeon": ("an elongated spindle-shaped scaleless body with five rows of bony plates along the sides, a flattened snout with four barbels in front of an underside mouth, and a shark-like tail with a longer upper lobe", r"plates|scutes"),
     "bleak": ("a small slim flat silvery body with a pointed head, a small upturned mouth and colourless fins", r"slim flat|upturned"),
+    "wild carp": ("a slimmer torpedo-shaped body, its length about four times its height, covered in a mesh-like pattern of golden-yellow scales with a darker gold sheen on the head, a forward-protruding mouth with two pairs of barbels and dark bronze or orange-tinged tail and anal fins", ""),
+    "grass carp": ("an elongated chubby torpedo-shaped body, dark olive on the back shading to brownish-yellow on the sides with a white belly, large slightly outlined scales, a terminal slightly oblique mouth with firm lips and no barbels, and an anal fin set close to the tail", ""),
+    "white bream": ("a deep laterally compressed body with bright highly reflective silver scales, very large round protruding eyes with a yellowish cornea, light pink to vermilion pectoral and pelvic fins and grey dorsal, anal and deeply forked tail fins", ""),
+    "round goby": ("a small soft-bodied fish about 10-25 cm long, mottled grey, black, brown and olive green, with large eyes protruding slightly from the top of the head, a distinctive black spot on the first dorsal fin and pelvic fins fused into a single suction-cup disc on the belly", ""),
+    "sabrefish": ("a long slender flattened silvery body like a large herring, an almost straight back and a sharply curved keeled belly, an upturned snout with the lower jaw sloping steeply upward, long pointed pectoral fins and almost colourless fins", ""),
+    "ide": ("a plump sturdy body with a thick tail base, a dark back and silvery sides with a golden sheen, reddish pectoral and anal fins, yellow eyes and a terminal mouth", ""),
+    "common barbel": ("a slender torpedo-shaped body with a sloping forehead and a flat underside, an underslung mouth with four whisker-like barbels at its corners, a dark brown, bronze or grey back with a pale underside, reddish or orange-tinged fins and a pointed upper tail lobe longer than the rounded lower lobe", ""),
+    "gudgeon": ("a small long slender rounded body, greenish brown above and silvery on the sides with a row of six to twelve faint dark blotches along the flank and a white belly, a wide flattened head with a blunt snout, a small barbel at each corner of the mouth, and pale brown dorsal and tail fins with darker spots", ""),
+    "volga pikeperch": ("a small slim silvery-grey perch-like body, more silver than green, with dark stripes along the sides that are much more distinct than on a zander", ""),
+    "weatherfish": ("a very long thin snake-like body with yellowish stripes along its whole length, small eyes and ten barbels around the mouth (six on the upper jaw and four smaller ones on the lower jaw)", ""),
+    "rudd": ("a yellowish-green body with bright red pelvic, anal and tail fins, greyish dorsal and pectoral fins with a reddish tint, yellow eyes, an upturned mouth for feeding at the surface and a dorsal fin set well back", ""),
+    "blue bream": ("a streamlined strongly laterally compressed pale silvery body narrowing toward the tail, a small eye, an upturned mouth, small scales and pale yellowish or colourless fins", ""),
+    "sterlet": ("a small elongated sturgeon with a long narrow snout, fringed barbels, many whitish bony scutes along the sides, a yellowish underside and a shark-like tail with a longer upper lobe", ""),
+    "bitterling": ("a tiny deep-bodied fish up to 9 cm with a small mouth, a grey-green back, gleaming silver sides with a greenish metallic stripe along the rear half of the body and pale orange fins; breeding males have an iridescent bright blue stripe and a red-orange belly and fins", ""),
+    "vimba": ("a body not as deep as a common bream's, a deep bluish-green back with silvery flanks, yellow eyes, a small mouth set under a protruding snout, small scales, reddish-yellow bases of the pectoral and pelvic fins and a long anal fin", ""),
     "silver carp": ("a deep laterally compressed silver body with very small scales, a large broad scaleless head, an upturned toothless mouth without barbels and eyes set low on the head", r"low on|upturned"),
 }
 TACKLE = [
@@ -137,7 +158,7 @@ def enforce_species(p, species):
         key = en.split()[-1].lower()
         if key not in p.lower(): p = f"{en}, " + p
         look = LOOK.get(en)
-        if look and not re.search(look[1], p.lower()):
+        if look and look[0][:40].lower() not in p.lower():      # приметы добавляются ВСЕГДА, даже если сценарист уже упомянул «усы», «пятна» и т. п.
             p = p.rstrip(". ") + f". The {en} has {look[0]}."
     return p
 
