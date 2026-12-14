@@ -2,8 +2,8 @@
 """«Дивна риболовля» — автопостинг в Telegram-канал.
 
 Один запуск = максимум один пост. Расписание задаёт GitHub Actions (cron),
-а здесь — «ворота»: пост выходит только в окне 19:00–23:00 по Киеву,
-и только один раз в сутки. Для поста бесплатная модель Cloudflare пишет описание сцены,
+а здесь — «ворота»: пост выходит только в окне 17:00–20:00 по Киеву и только один раз в сутки (первый запуск в окне публикует,
+остальные видят, что пост уже вышел). Если до 20:00 поста нет — запустите вручную: Actions → Автопост → Run workflow (с галочкой). Для поста бесплатная модель Cloudflare пишет описание сцены,
 вторая модель рисует фото, бот публикует фото с текстом поста в подписи.
 
 Только стандартная библиотека Python 3.9+. Команды:
@@ -25,7 +25,7 @@ except Exception:                       # крайний случай: нет б
 
 HERE = Path(__file__).resolve().parent
 UA = "divna-rybolovlya-autopost/1.0"
-SLOTS = [("pm", 19, 23)]          # (ключ, с часа, до часа не включая) по Киеву
+WINDOW = (17, 20)                 # окно публикации по Киеву: с 17:00 до 20:00 (20:00 не включая)
 DEFAULT_TEXT_MODELS = ("@cf/meta/llama-3.1-8b-instruct-fp8-fast,"
                        "@cf/meta/llama-3.2-3b-instruct,"
                        "@cf/google/gemma-4-26b-a4b-it")
@@ -381,23 +381,35 @@ def kyiv_now():
     fake = env("FAKE_NOW")
     return dt.datetime.fromisoformat(fake).replace(tzinfo=KYIV) if fake else dt.datetime.now(KYIV)
 
-def slot_for(now, force=False):
-    """Ключ слота и признак «в окне». При force: текущий слот, иначе ближайший сегодняшний, иначе None."""
-    for key, h0, h1 in SLOTS:
-        if h0 <= now.hour < h1: return f"{now:%Y-%m-%d}-{key}", True
+def posted_dates(st):
+    """Даты «вечеров», за которые пост уже вышел (ключи вида 2026-12-14-pm; старые вида 2026-12-13-am читаются так же)."""
+    out = set()
+    for k in st.get("posted_slots", []):
+        try: out.add(dt.date.fromisoformat(str(k)[:10]))
+        except ValueError: pass
+    return out
+
+def slot_for(now, posted, force=False):
+    """(ключ дня, статус). Статус: ok — пора публиковать, done — за этот день уже вышло, outside — сейчас вне окна 17:00–20:00.
+    force публикует сразу, а день занимает так: если вчерашний пост не вышел, force считается им (сегодняшний при этом не пропадёт),
+    иначе — сегодняшним."""
+    d = now.date()
     if force:
-        for key, h0, h1 in SLOTS:
-            if now.hour < h0: return f"{now:%Y-%m-%d}-{key}", False
-    return None, False
+        d = (now - dt.timedelta(hours=WINDOW[0])).date()
+        while d in posted: d += dt.timedelta(days=1)
+        return f"{d}-pm", "ok"
+    if not (WINDOW[0] <= now.hour < WINDOW[1]): return f"{d}-pm", "outside"
+    if d in posted: return f"{d}-pm", "done"
+    return f"{d}-pm", "ok"
 
 # ───────────────────────── команды ─────────────────────────
 def cmd_post(a):
     plan = load_plan(a.plan); st = load_state(a.state); now = kyiv_now()
-    slot, in_window = slot_for(now, a.force)
-    say(f"Киев сейчас: {now:%Y-%m-%d %H:%M}; слот: {slot or '—'}; следующий пост: №{st['next_index'] + 1} из {len(plan)}")
+    slot, status = slot_for(now, posted_dates(st), a.force)
+    say(f"Киев сейчас: {now:%Y-%m-%d %H:%M}; день: {slot[:10]}; следующий пост: №{st['next_index'] + 1} из {len(plan)}")
     if not a.force:
-        if not slot: say("Сейчас вне окна публикации (19:00–23:00 по Киеву). Ничего не делаю."); return 0
-        if slot in st["posted_slots"]: say(f"Слот {slot} уже опубликован. Ничего не делаю."); return 0
+        if status == "outside": say(f"Сейчас вне окна публикации ({WINDOW[0]}:00–{WINDOW[1]}:00 по Киеву). Ничего не делаю."); return 0
+        if status == "done": say(f"Пост за {slot[:10]} уже опубликован. Ничего не делаю."); return 0
     if st["next_index"] >= len(plan):
         alert("🏁 План постов закончился — публиковать больше нечего."); return 0
     row = plan[st["next_index"]]
@@ -410,7 +422,7 @@ def cmd_post(a):
     for p in problems: say("  проблема:", p)
     with_photo = send_post(chat, row["text"], img)          # если упадёт — исключение, состояние не меняется
     st["next_index"] += 1
-    if slot: st["posted_slots"].append(slot)
+    st["posted_slots"].append(slot)
     st["log"].append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                       "photo": with_photo, "prompt_src": src, "prompt": prompt})
     save_state(a.state, st)
