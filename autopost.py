@@ -13,7 +13,7 @@
   whoami                         показать id чатов, которые писали боту
 """
 from __future__ import annotations
-import argparse, base64, csv, datetime as dt, json, os, re, sys, time, urllib.error, urllib.request, uuid
+import argparse, base64, csv, datetime as dt, json, os, re, sys, time, urllib.error, urllib.request, uuid, zlib
 from pathlib import Path
 
 try:
@@ -303,6 +303,26 @@ def llm_prompt(text):
             errs.append(f"{m}: {e}")
     return None, "; ".join(errs)
 
+# Сом: если сцену придумывает «сценарист», рисующая модель часто рисует его спереди и сверху — с чешуёй и лишними усами. Для постов, где из рыб
+# назван только сом, берём два промпта, проверенных вручную (вид сбоку, рыба целиком, засада на дне). Какой из двух — зависит от текста поста
+# (одинаково при каждом запуске). Посты, где сом назван вместе с другой рыбой, идут обычным путём.
+CATFISH_PROMPTS = (
+    "A huge wels catfish lying motionless in ambush on the river bottom beside a sunken log, side view of the whole fish. "
+    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
+    "Murky green water with small roach fish in the distance, photorealistic underwater photo, natural light, sharp focus, high detail",
+    "A huge wels catfish lying motionless in ambush on the river bottom, side view of the whole fish, eel-like long body, smooth scaleless mottled skin, "
+    "wide flat head, two long whisker-like barbels, a very long anal fin. "
+    "Murky green water, photorealistic underwater photo, natural light, sharp focus, high detail",
+)
+
+def catfish_prompt(text):
+    """Готовый промпт, если из рыб в посте назван только сом; иначе None. CATFISH_FIXED=0 отключает (для тестов и отладки)."""
+    if env("CATFISH_FIXED", "1") == "0": return None
+    sp = find_terms(SPECIES, text, 2)
+    if len(sp) == 1 and sp[0][1] == "wels catfish":
+        return CATFISH_PROMPTS[zlib.crc32(text.encode("utf-8")) % len(CATFISH_PROMPTS)]
+    return None
+
 def template_prompt(text, rubric):
     """Запасной промпт без модели: из найденных в тексте рыбы/снасти, иначе по рубрике. Возвращает (prompt, вид)."""
     sp, tk = find_terms(SPECIES, text, 1), find_terms(TACKLE, text, 1)
@@ -350,10 +370,13 @@ def gen_image(prompt):
 def make_visual(text, rubric):
     """(фото|None, использованный промпт, источник промпта, список проблем)"""
     problems = []
-    p, info = llm_prompt(text)
-    if p: src = "llm:" + info
+    p = catfish_prompt(text)
+    if p: src = "catfish"
     else:
-        problems.append("промпт-модель: " + info); p, kind = template_prompt(text, rubric); src = kind
+        p, info = llm_prompt(text)
+        if p: src = "llm:" + info
+        else:
+            problems.append("промпт-модель: " + info); p, kind = template_prompt(text, rubric); src = kind
     try: return gen_image(p), p, src, problems
     except Exception as e: problems.append(f"фото-модель: {e}")
     if src.startswith("llm:"):
