@@ -53,11 +53,12 @@ SYSTEM_PROMPT = (
     "Do NOT invent places, countries, seasons, species or objects that the fact does not mention. "
     "Do NOT retell the fact or explain mechanisms. "
     "If the fact is abstract, show the typical scene for it: the fish, the lure, or a calm lake or river. "
+    "If a fish is named, show exactly ONE fish of that species, whole, side view, alone: no other fish, no school of fish, no other animals. "
     "No people, text, logos or diagrams. No preface, no quotes."
 )
 FEWSHOT = [
     {"role": "user", "content": "Fact: Щука стоїть у засідці біля очерету й різко атакує здобич.\nHints (use these exact English names): щука = northern pike"},
-    {"role": "assistant", "content": "A northern pike motionless among green reeds in clear shallow water, sunlight streaming through the water, small fish nearby, underwater photo."},
+    {"role": "assistant", "content": "A single northern pike motionless among green reeds in clear shallow water, side view of the whole fish, sunlight streaming through the water, underwater photo."},
     {"role": "user", "content": "Fact: Блешня «in-line» починає обертатися в ту саму мить, коли торкається води.\nHints (use these exact English names): блешня = spoon lure"},
     {"role": "assistant", "content": "A shiny silver spoon lure spinning just below the surface of a calm river, small ripples and droplets around it, soft morning light, close-up."},
 ]
@@ -81,45 +82,64 @@ SPECIES = [  # (как называем по-украински, по-англи
     ("підлящик", "blue bream", r"підлящик\w*"), ("стерлядь", "sterlet", r"стерляд\w*"), ("гірчак", "bitterling", r"гірчак\w*"),
     ("рибець", "vimba", r"рибец\w*|рибц\w*"),
 ]
-LOOK = {  # внешность рыбы (в промпт для рисующей модели; сверено с Wikipedia, FWS/MDC, FishBase) и слова, по которым видно, что описание уже есть
-    "wels catfish": ("very slimy scaleless dark green-brown mottled skin with a pale yellowish-white belly, a broad flat head with very small eyes, a very large mouth, exactly two long barbels on the upper jaw and four shorter barbels on the lower jaw, a very long anal fin running to the tail and a small dorsal fin set far forward", r"barbel|whisker"),
-    "northern pike": ("a long torpedo-shaped body, green-olive with rows of pale yellow bean-shaped spots on the flanks and a whitish belly, a flat duck-bill snout with a large mouth of sharp teeth, and a single dorsal fin and an anal fin set far back close to the forked tail", r"duck"),
-    "perch": ("a greenish-gold body with five to eight dark vertical bars, a spiny first dorsal fin and red-orange pelvic, anal and tail fins", r"bars|stripe"),
-    "common carp": ("a robust deep body with large shiny dark-gold scales, two pairs of barbels around the mouth, a downturned mouth and a long dorsal fin", r"barbel|large shiny"),
-    "zander": ("a long muscular pike-like body with a green-brown back and dark vertical bars, a creamy-white belly, large bulbous glassy eyes, a pointed head with sharp teeth and a split dorsal fin dotted with black spots", r"glassy|bulbous|bars"),
-    "bream": ("a tall, laterally flattened, high-backed bright silver body (bronze in older fish), a small slightly undershot mouth, grey-black fins and a long anal fin", r"high-backed|laterally flattened"),
-    "roach": ("a bluish-silver body with a white belly, red-orange fins and a red mark in the iris of the eye", r"red-orange fins|red mark|iris"),
-    "crucian carp": ("a deep rounded body with a dark green back, bronze flanks and a golden belly, reddish-orange fins, a rounded snout, no barbels, a convex-edged dorsal fin and a bluntly lobed tail", r"bronze|convex"),
-    "trout": ("a slender sleek body with a long narrow head and a large mouth, dark spots on the sides, a pale belly and an unforked tail", r"spot"),
-    "rainbow trout": ("a slender blue-green body with heavy black spotting and a broad reddish-pink stripe along the lateral line, and a squarish tail", r"stripe|pink"),
-    "brown trout": ("a slender brassy reddish-brown body fading to cream, with dark and red spots surrounded by pale halos and an unforked tail", r"halo"),
-    "salmon": ("a streamlined silver body with black spots mostly above the lateral line and an unspotted, slightly forked tail", r"lateral line|unspotted"),
-    "grayling": ("a slender silvery-grey body with large scales, a small head with large eyes and a small mouth, scattered small dark spots and a huge sail-like dorsal fin with rows of reddish-purple spots", r"sail"),
-    "burbot": ("an elongated eel-like body of yellow-brown to olive skin with dark brown-black marbled mottling, a flattened head with a wide mouth and small eyes, a single barbel on the chin, a short first dorsal fin and a very long second dorsal fin joined to a rounded tail", r"barbel|marbled|mottl"),
-    "tench": ("a stocky carp-like body with thick slimy olive-green skin (darker above, golden below), tiny scales, small red-orange eyes, a square tail fin, rounded fins and a tiny barbel at each corner of the mouth", r"olive-green|red-orange eyes"),
-    "asp": ("a long laterally compressed body with a long head and a pointed snout, a green-blue back, a silvery-white belly, a large mouth reaching past the eye and grey-brown fins", r"pointed snout|laterally compressed"),
-    "chub": ("a stocky cylindrical body with a large rounded head, large greenish-brown scales edged in black, golden flanks, orange-red lower fins and a dark tail", r"edged in black|rounded head"),
-    "ruffe": ("a small perch-like olive-brown body with irregular dark blotches on lighter brown sides, a yellowish-white belly, one large continuous spiny dorsal fin with rows of dark spots and a slightly downturned mouth", r"blotch|continuous"),
-    "eel": ("a long snake-like body with tough slimy skin, dark olive-brown on the back and yellowish on the belly, small round eyes, small pectoral fins and one continuous fin running from the back around the tail to the belly", r"snake"),
-    "sturgeon": ("an elongated spindle-shaped scaleless body with five rows of bony plates along the sides, a flattened snout with four barbels in front of an underside mouth, and a shark-like tail with a longer upper lobe", r"plates|scutes"),
-    "bleak": ("a small slim flat silvery body with a pointed head, a small upturned mouth and colourless fins", r"slim flat|upturned"),
-    "wild carp": ("a slimmer torpedo-shaped body, its length about four times its height, covered in a mesh-like pattern of golden-yellow scales with a darker gold sheen on the head, a forward-protruding mouth with two pairs of barbels and dark bronze or orange-tinged tail and anal fins", ""),
-    "grass carp": ("an elongated chubby torpedo-shaped body, dark olive on the back shading to brownish-yellow on the sides with a white belly, large slightly outlined scales, a terminal slightly oblique mouth with firm lips and no barbels, and an anal fin set close to the tail", ""),
-    "white bream": ("a deep laterally compressed body with bright highly reflective silver scales, very large round protruding eyes with a yellowish cornea, light pink to vermilion pectoral and pelvic fins and grey dorsal, anal and deeply forked tail fins", ""),
-    "round goby": ("a small soft-bodied fish about 10-25 cm long, mottled grey, black, brown and olive green, with large eyes protruding slightly from the top of the head, a distinctive black spot on the first dorsal fin and pelvic fins fused into a single suction-cup disc on the belly", ""),
-    "sabrefish": ("a long slender flattened silvery body like a large herring, an almost straight back and a sharply curved keeled belly, an upturned snout with the lower jaw sloping steeply upward, long pointed pectoral fins and almost colourless fins", ""),
-    "ide": ("a plump sturdy body with a thick tail base, a dark back and silvery sides with a golden sheen, reddish pectoral and anal fins, yellow eyes and a terminal mouth", ""),
-    "common barbel": ("a slender torpedo-shaped body with a sloping forehead and a flat underside, an underslung mouth with four whisker-like barbels at its corners, a dark brown, bronze or grey back with a pale underside, reddish or orange-tinged fins and a pointed upper tail lobe longer than the rounded lower lobe", ""),
-    "gudgeon": ("a small long slender rounded body, greenish brown above and silvery on the sides with a row of six to twelve faint dark blotches along the flank and a white belly, a wide flattened head with a blunt snout, a small barbel at each corner of the mouth, and pale brown dorsal and tail fins with darker spots", ""),
-    "volga pikeperch": ("a small slim silvery-grey perch-like body, more silver than green, with dark stripes along the sides that are much more distinct than on a zander", ""),
-    "weatherfish": ("a very long thin snake-like body with yellowish stripes along its whole length, small eyes and ten barbels around the mouth (six on the upper jaw and four smaller ones on the lower jaw)", ""),
-    "rudd": ("a yellowish-green body with bright red pelvic, anal and tail fins, greyish dorsal and pectoral fins with a reddish tint, yellow eyes, an upturned mouth for feeding at the surface and a dorsal fin set well back", ""),
-    "blue bream": ("a streamlined strongly laterally compressed pale silvery body narrowing toward the tail, a small eye, an upturned mouth, small scales and pale yellowish or colourless fins", ""),
-    "sterlet": ("a small elongated sturgeon with a long narrow snout, fringed barbels, many whitish bony scutes along the sides, a yellowish underside and a shark-like tail with a longer upper lobe", ""),
-    "bitterling": ("a tiny deep-bodied fish up to 9 cm with a small mouth, a grey-green back, gleaming silver sides with a greenish metallic stripe along the rear half of the body and pale orange fins; breeding males have an iridescent bright blue stripe and a red-orange belly and fins", ""),
-    "vimba": ("a body not as deep as a common bream's, a deep bluish-green back with silvery flanks, yellow eyes, a small mouth set under a protruding snout, small scales, reddish-yellow bases of the pectoral and pelvic fins and a long anal fin", ""),
-    "silver carp": ("a deep laterally compressed silver body with very small scales, a large broad scaleless head, an upturned toothless mouth without barbels and eyes set low on the head", r"low on|upturned"),
+LOOK = {  # внешность рыбы для рисующей модели: 4–6 спокойных проверенных примет (FishBase, Wikipedia, рыбоохранные службы), без преувеличений и без названий других рыб
+    "wels catfish": ("a long body with slimy scaleless dark green-brown mottled skin and a pale yellowish-white belly, a broad flat head with very small eyes and a wide mouth, two long barbels on the upper jaw and four shorter barbels on the lower jaw, a small dorsal fin set far forward and a long anal fin that reaches the tail", r"barbel"),
+    "northern pike": ("a long slim olive-green body with rows of pale yellow spots, a whitish belly, a long flat duck-bill snout with sharp teeth, and one dorsal fin set far back near the tail", r"duck"),
+    "perch": ("a greenish-gold body with five to eight wide dark vertical bars, a white belly, a tall spiny front dorsal fin and a soft rear dorsal fin, and orange-red pelvic and anal fins", r"bars"),
+    "zander": ("a long slim grey-green body with faint dark vertical bands, a white belly, large glassy eyes, a pointed head with two fang-like front teeth, two dorsal fins with rows of black spots, and pale pelvic and anal fins", r"glassy|fang"),
+    "common carp": ("a large thick golden-olive body with big scales, thick lips with two pairs of barbels, one long dorsal fin, and yellowish-orange lower fins", r"barbel"),
+    "bream": ("a tall flat silvery-bronze body with a high back, a small mouth pointing slightly down, a long anal fin, a forked tail and grey fins", r"high back|bronze"),
+    "roach": ("a silvery body with a bluish back and a white belly, a red eye, red-orange fins, and a dorsal fin above the pelvic fins", r"red eye"),
+    "crucian carp": ("a deep oval golden-bronze body with a greenish back and regular large scales, a small head with a small eye and a small mouth with thin lips, one long low dorsal fin that runs along most of the back, dull reddish fins and a slightly notched tail", r"long low dorsal"),
+    "trout": ("a slim streamlined body with many small dark spots, a pale belly, a small adipose fin near the tail and a nearly square tail", r"adipose"),
+    "rainbow trout": ("a slim silvery body with a pink-red stripe along the side, small black spots on the back, sides and tail, and a small adipose fin", r"pink"),
+    "brown trout": ("a slim golden-brown body with black spots and red spots with pale rings, a cream belly, and a small adipose fin", r"red spots"),
+    "salmon": ("a streamlined silver body with a blue-grey back, a few small black spots above the side line, a small pointed head, a small adipose fin and a slightly forked tail", r"silver"),
+    "grayling": ("a slim silvery-grey body with small black spots, a small head with a small mouth, and a large tall dorsal fin with rows of dark spots and a reddish edge", r"tall dorsal"),
+    "burbot": ("a long body tapering to the tail, olive-brown skin with dark marbled blotches, a flat head with a wide mouth, one barbel under the chin, a long second dorsal fin and a rounded tail", r"barbel|marbled"),
+    "tench": ("a dark olive-brown back and brownish-bronze sides, skin covered with very fine tiny scales like a fine-grained texture under a layer of slime, a small bright orange-red eye, an elongated thickset body with a deep thick tail stalk, a small triangular head with a blunt snout and a small mouth with fleshy lips and one tiny barbel at each corner, thick fleshy opaque dark fins with rounded edges and no visible spiky rays, a short high rounded dorsal fin in the middle of the back, large rounded pelvic fins, and a broad tail fin with an almost straight edge", r"orange-red eye|olive-brown"),
+    "asp": ("a long silvery body with a dark green-blue back, a pointed head with a large mouth and a jutting lower jaw, and grey fins", r"lower jaw"),
+    "chub": ("a thick round body with a broad blunt head, large silvery-brass scales with dark edges, a dark tail and orange-red lower fins", r"dark edges"),
+    "ruffe": ("a small olive-brown body with dark spots, a yellowish belly, large glassy eyes, a small downturned mouth, and one long spiny dorsal fin with rows of black spots", r"spiny"),
+    "eel": ("a long thin rounded body with smooth slimy skin, a dark olive-brown back and a yellowish belly, a small head with small eyes, and one long fin running around the tail", r"long thin"),
+    "sturgeon": ("a long grey body without scales but with rows of bony plates along the back and sides, a pointed snout with four barbels underneath, a mouth on the underside of the head, and a tail with a longer upper lobe", r"plates"),
+    "bleak": ("a small slim flat silver body, a pointed head, a large eye, a small upturned mouth, pale fins and a forked tail", r"upturned"),
+    "silver carp": ("a deep silver body with tiny scales, a large head with eyes set low, an upturned mouth, and a white belly", r"eyes set low"),
+    "wild carp": ("a long muscular golden body with large regular scales, a brownish-green back, thick lips with two pairs of barbels, one long dorsal fin and reddish lower fins", r"barbel"),
+    "grass carp": ("a long thick olive-silver body with large dark-edged scales, a broad blunt head, a terminal mouth, a short dorsal fin and grey fins", r"dark-edged"),
+    "white bream": ("a deep flat shiny silver body, a large eye, orange-red bases of the pectoral and pelvic fins, grey dorsal and tail fins and a forked tail", r"orange-red bases"),
+    "round goby": ("a small brownish-grey body with dark blotches, a large head, eyes set high on top of the head, a black spot on the first dorsal fin, and pelvic fins joined into a round disc on the belly", r"black spot"),
+    "sabrefish": ("a long slim flat silver body with a straight back and a curved belly, an upturned mouth, long pointed pectoral fins and pale fins", r"upturned"),
+    "ide": ("a thick silvery body with a greyish-olive back, a small head, yellow eyes, reddish lower fins and a forked tail", r"yellow eyes"),
+    "common barbel": ("a long slim bronze-brown body with a pale belly, a long snout with thick lips and four barbels, a mouth on the underside, and orange-tinged fins", r"four barbels"),
+    "gudgeon": ("a small long round body, brownish above and silvery on the sides with a row of dark spots, one barbel at each corner of the mouth, and spotted fins", r"barbel"),
+    "volga pikeperch": ("a small slim silvery-grey body with clear dark vertical bars, large glassy eyes, two dorsal fins with dark spots, and pale fins", r"glassy"),
+    "weatherfish": ("a long thin rounded brown body with dark and yellowish stripes along it, small eyes, short barbels around the mouth and a rounded tail", r"stripes"),
+    "rudd": ("a deep golden-green body, a yellow-orange eye, an upturned mouth, a dorsal fin set behind the pelvic fins, and red lower fins and tail", r"upturned"),
+    "blue bream": ("a slim flat pale silver body, a small eye, a small upturned mouth, a long anal fin and pale fins", r"upturned"),
+    "sterlet": ("a small slim grey body with rows of whitish bony plates, a long narrow pointed snout with fringed barbels underneath, a whitish belly and a tail with a longer upper lobe", r"plates"),
+    "bitterling": ("a tiny deep silver body with a grey-green back, a thin green-blue stripe along the rear half of the side, and pale orange fins", r"stripe"),
+    "vimba": ("a slim silver body with a dark blue-grey back, a rounded snout above a small mouth on the underside, a long anal fin and reddish bases of the lower fins", r"snout"),
 }
+LATIN = {  # научные названия: помогают рисующей модели не путать виды
+    "wels catfish": "Silurus glanis", "northern pike": "Esox lucius", "perch": "Perca fluviatilis", "common carp": "Cyprinus carpio",
+    "zander": "Sander lucioperca", "bream": "Abramis brama", "roach": "Rutilus rutilus", "crucian carp": "Carassius carassius",
+    "rainbow trout": "Oncorhynchus mykiss", "brown trout": "Salmo trutta", "salmon": "Salmo salar",
+    "grayling": "Thymallus thymallus", "burbot": "Lota lota", "tench": "Tinca tinca", "asp": "Leuciscus aspius", "chub": "Squalius cephalus",
+    "ruffe": "Gymnocephalus cernua", "eel": "Anguilla anguilla", "sturgeon": "Acipenser", "bleak": "Alburnus alburnus",
+    "silver carp": "Hypophthalmichthys molitrix", "wild carp": "Cyprinus carpio", "grass carp": "Ctenopharyngodon idella",
+    "white bream": "Blicca bjoerkna", "round goby": "Neogobius melanostomus", "sabrefish": "Pelecus cultratus", "ide": "Leuciscus idus",
+    "common barbel": "Barbus barbus", "gudgeon": "Gobio gobio", "volga pikeperch": "Sander volgensis", "weatherfish": "Misgurnus fossilis",
+    "rudd": "Scardinius erythrophthalmus", "blue bream": "Ballerus ballerus", "sterlet": "Acipenser ruthenus", "bitterling": "Rhodeus amarus",
+    "vimba": "Vimba vimba",
+}
+DRAW_NAME = {  # как называть рыбу в промпте, если английское название сбивает рисующую модель
+    "crucian carp": "crucian",   # «carp» тянет к коропу
+}
+NO_GENERIC = {"tench"}          # для этих видов не добавлять общую фразу про пропорции: приметы идут сразу за названием
+# слова, которые в сцене означают ДРУГУЮ рыбу: если на картинке должна быть одна рыба, они вычищаются
+OTHER_FISH = ["pike", "catfish", "carp", "trout", "salmon", "bass", "perch", "eel", "sturgeon", "herring", "shark", "goldfish", "koi",
+              "minnow", "bream", "roach", "zander", "walleye", "tuna", "cod", "barracuda", "snake"]
 TACKLE = [
     ("блешня", "spoon lure", r"блешн\w*"), ("воблер", "minnow crankbait", r"воблер\w*"),
     ("балансир", "ice-fishing balancer lure", r"балансир\w*"), ("мормишка", "ice-fishing jig", r"мормишк\w*"),
@@ -153,14 +173,28 @@ def reject_reason(p, text):
     return None
 
 def enforce_species(p, species):
-    """Гарантируем в промпте рыбу из поста и её внешность (рисующая модель иначе рисует «рыбу вообще»)."""
-    for _, en in species:
-        key = en.split()[-1].lower()
-        if key not in p.lower(): p = f"{en}, " + p
-        look = LOOK.get(en)
-        if look and look[0][:40].lower() not in p.lower():      # приметы добавляются ВСЕГДА, даже если сценарист уже упомянул «усы», «пятна» и т. п.
-            p = p.rstrip(". ") + f". The {en} has {look[0]}."
-    return p
+    """На картинке ровно одна рыба — первая из поста. Её название, латинское название и проверенные приметы ставятся В НАЧАЛО промпта
+    (рисующая модель сильнее слушает начало), а названия других рыб и «стаи рыб» из сцены вычищаются, чтобы не получался гибрид."""
+    if not species: return p
+    en = species[0][1]; look = LOOK.get(en); lat = LATIN.get(en)
+    dn = DRAW_NAME.get(en, en); short = dn.split(",")[0]
+    lead = f"A single {short}" + (f" ({lat})" if lat else "") + (dn[len(short):] if dn != short else "") + ("" if en in NO_GENERIC else ", realistic natural proportions and normal-sized fins") + ", the only fish in the picture, side view of the whole fish."
+    if look: lead += f" The {short} has {look[0]}."
+    if p.startswith(lead): return p
+    scene = re.sub(re.escape(en), short, p, flags=re.I) if short != en else p
+    others = {e for _, e, _ in SPECIES if e != en and e.lower() not in en.lower() and en.lower() not in e.lower()}
+    others |= {w for w in OTHER_FISH if w not in en.lower()}
+    ADJ = r"(?:(?:small|large|big|huge|young|little|european|northern|common|striped|silver|golden)\s+){0,2}"
+    for w in sorted(others, key=len, reverse=True):
+        W = re.escape(w)
+        scene = re.sub(r"\b(?:an?\s+|the\s+)?" + ADJ + W + r"-(?:like|shaped)(?:\s+fish(?:es)?)?", " ", scene, flags=re.I)        # «pike-like fish»
+        scene = re.sub(r"(?:\s*,|\s+and|\s+with|\s+or)\s+(?:an?\s+|the\s+|two\s+|several\s+)?" + ADJ + W + r"(?:es|s)?\b", " ", scene, flags=re.I)   # «… and a perch»
+        scene = re.sub(r"\b(?:an?\s+|the\s+)?" + ADJ + W + r"(?:es|s)?\b(?:\s+(?:and|with)\b)?", " ", scene, flags=re.I)
+    scene = re.sub(r"\b(?:with\s+|and\s+)?(?:a\s+)?(?:school|shoal|group|swarm)\s+of\s+(?:small\s+|tiny\s+)?fish(?:es)?\b", " ", scene, flags=re.I)
+    scene = re.sub(r"\b(?:with\s+|and\s+)?(?:other|small|tiny|baitfish|little)\s+fish(?:es)?(?:\s+(?:nearby|around|in the distance|in the background))?\b", " ", scene, flags=re.I)
+    scene = re.sub(r"\s+([,.])", r"\1", re.sub(r"\s{2,}", " ", scene)).strip(" ,.")
+    scene = re.sub(r"(?:,\s*){2,}", ", ", scene)
+    return lead + (" Scene: " + scene + "." if scene else "")
 
 # ───────────────────────── утилиты ─────────────────────────
 def say(*a): print(*a, flush=True)
@@ -285,7 +319,7 @@ def clean_prompt(s):
 
 def llm_prompt(text):
     """Английский промпт из украинского текста поста. Возвращает (prompt, model) или (None, ошибки)."""
-    sp, tk = find_terms(SPECIES, text, 2), find_terms(TACKLE, text, 2)
+    sp, tk = find_terms(SPECIES, text, 1), find_terms(TACKLE, text, 2)   # на картинке одна рыба: первая названная в посте
     hints = [f"{u} = {e}" + (f" ({LOOK[e][0]})" if e in LOOK else "") for u, e in (sp + tk)][:3]
     user = f"Fact: {text}" + (f"\nHints (use these exact English names): {'; '.join(hints)}" if hints else "")
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}] + FEWSHOT + [{"role": "user", "content": user}]
@@ -327,8 +361,7 @@ def template_prompt(text, rubric):
     """Запасной промпт без модели: из найденных в тексте рыбы/снасти, иначе по рубрике. Возвращает (prompt, вид)."""
     sp, tk = find_terms(SPECIES, text, 1), find_terms(TACKLE, text, 1)
     if sp:
-        en = sp[0][1]; look = LOOK.get(en)
-        return f"a {en}" + (f" with {look[0]}" if look else "") + f", in clear freshwater, underwater photo, {STYLE}", "template"
+        return enforce_species(f"in clear freshwater, underwater photo, {STYLE}", sp), "template"
     if tk: return f"a {tk[0][1]} on a wooden pier beside calm water, close-up, {STYLE}", "template"
     return rubric_prompt(rubric), "rubric"
 
