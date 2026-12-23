@@ -13,7 +13,7 @@
   whoami                         показать id чатов, которые писали боту
 """
 from __future__ import annotations
-import argparse, base64, csv, datetime as dt, json, os, re, sys, time, urllib.error, urllib.request, uuid, zlib
+import argparse, base64, csv, datetime as dt, html, json, os, re, sys, time, urllib.error, urllib.request, uuid, zlib
 from pathlib import Path
 
 try:
@@ -564,6 +564,69 @@ def alert(msg):
     try: tg("sendMessage", {"chat_id": chat, "text": mask(msg)[:4000]}, tries=2)
     except Exception as e: say("не удалось отправить алерт:", mask(e))
 
+# ───────────── порядок выхода: сезон и юмор по пятницам ─────────────
+# Номера постов, которые уместны только в своё время года (просмотрены вручную). Пост может быть в двух сезонах; остальные выходят когда угодно.
+SEASONS = {   # (первый день, последний день) в виде месяц*100+день
+    "зима": ((1115, 315), """11 17 31 34 47 48 50 51 62 66 67 83 96 99 114 115 121 122 131 132 138 148 156 164 168 191 197 206 207 210 211 213 216 438 600 658 669 674 675 676 685 689 690 699 703 707 723 735 739 742
+756 763 781 788 797 799 803 805 818 821 823 825 830 835 854 857 861 870 880 884 895 903 904 917 919 921 925 935 937 946 952 1342 1390 1396 1398 1399 1407 1411 1412 1420 1429 1445 1457 1460 1461 1474
+1477 1489 1493 1494 1496 1498 1501 1508 1510 1517 1527 1543 1547 1548 1559 1569 1574 1582 1592 1595 1599 1608 1613 1625 1641 1651 1657 1659 1663 1674 1680 1703 2050 2116 2118 2140 2141 2142 2150 2160
+2166 2167 2182 2199 2217 2241 2247 2248 2257 2260 2262 2280 2281 2286 2297 2300 2302 2306 2313 2317 2329 2346 2367 2370 2378 2395 2408 2411 2435"""),
+    "весна": ((301, 531), """49 105 114 169 194 334 345 403 408 409 425 432 480 499 565 591 616 696 751 780 828 829 930 933 949 960 1188 1194 1251 1310 1451 1491 1539 1544 1576 1597 1620 1638 1647 1676 1728 1732 1766 1851 1876
+1922 1936 1966 1980 2003 2007 2024 2100 2132 2138 2165 2397"""),
+    "лето": ((515, 915), """221 257 312 314 318 320 329 377 380 382 384 393 404 413 417 420 439 444 449 457 469 471 483 488 503 513 520 530 534 544 548 553 562 574 580 628 656 734 771 844 878 975 991 1015 1044 1051 1052 1055 1071
+1089 1091 1102 1107 1123 1127 1142 1170 1183 1187 1202 1215 1219 1223 1238 1255 1260 1274 1282 1294 1295 1298 1307 1309 1323 1344 1472 1491 1549 1656 1751 1762 1776 1784 1790 1792 1793 1800 1808 1809
+1813 1827 1828 1837 1856 1871 1879 1889 1896 1905 1911 1917 1932 1941 1947 1950 1952 1992 2000 2012 2039 2044"""),
+    "осень": ((901, 1130), """37 109 232 300 356 390 470 500 527 528 572 596 682 776 825 937 998 1016 1027 1047 1062 1152 1180 1213 1270 1322 1386 1416 1438 1442 1463 1477 1561 1616 1643 1753 1760 1796 1884 1891 1899 1904 1920
+2046 2113 2135 2139 2188 2222 2257 2265 2311 2359"""),
+}
+_SEASON_OF = {}
+for _w, _ns in SEASONS.values():
+    for _n in _ns.split(): _SEASON_OF.setdefault(int(_n), []).append(_w)
+
+def in_season(n, day):
+    """Уместен ли пост №n в этот день."""
+    ws = _SEASON_OF.get(n)
+    if not ws: return True
+    x = day.month * 100 + day.day
+    return any(a <= x <= b if a <= b else (x >= a or x <= b) for a, b in ws)
+
+def is_humor(row): return "гумор" in row["rubric"]
+
+def pick_post(plan, st, day):
+    """Какой пост выходит в этот день. Возвращает (пост или None, новые next_index/held/used).
+    next_index — до какой строки плана дошли; held — номера отложенных до своего сезона (или до пятницы); used — шутки, вышедшие раньше своей очереди."""
+    by = {r["n"]: r for r in plan}; i = st.get("next_index", 0)
+    held = [n for n in st.get("held", []) if n in by]; used = [n for n in st.get("used", []) if n in by]
+    def res(row, i, held, used): return row, {"next_index": i, "held": held, "used": used}
+    def from_held(ok):
+        n = next((n for n in held if ok(by[n])), None)
+        return None if n is None else res(by[n], i, [x for x in held if x != n], used)
+    if day.weekday() == 4:                                             # пятница — шутка, пока они есть
+        got = from_held(is_humor)
+        if got: return got
+        row = next((r for r in plan[i:] if is_humor(r) and r["n"] not in used), None)
+        if row: return res(row, i, held, used + [row["n"]])
+    ready = lambda r: not is_humor(r) and in_season(r["n"], day)
+    if day.toordinal() % 3 == 0:                                       # отложенные к сезону — не чаще раза в три дня, чтобы не шли подряд
+        got = from_held(ready)
+        if got: return got
+    j, h, u = i, list(held), list(used)
+    while j < len(plan):
+        row = plan[j]; j += 1
+        if row["n"] in u: u.remove(row["n"]); continue
+        if ready(row): return res(row, j, h, u)
+        h.append(row["n"])
+    held = h; i = j; used = u                                          # план пройден — остались только отложенные
+    return from_held(ready) or from_held(lambda r: True) or res(None, i, held, used)
+
+# ───────────── жирный заголовок ─────────────
+def bold_title(text, rubric=""):
+    """Текст поста в HTML: короткая первая фраза — жирным. Шутки и посты без заголовка остаются как есть."""
+    esc = lambda s: html.escape(s, quote=False)
+    h = headline(text); rest = text.strip()[len(h):]
+    if "гумор" in (rubric or "") or not text.strip().startswith(h) or not rest.strip() or len(h) > 70 or h.count("(") != h.count(")") or h.count("«") != h.count("»") or h.count('"') % 2: return esc(text)
+    return f"<b>{esc(h)}</b>{esc(rest)}"
+
 # ───────────── хештеги: 1–2 в конце поста ─────────────
 # Первый — по проверенной теме поста (столбец scene), второй — рыба, если она названа в заголовке. Пишутся всегда одинаково, чтобы по тегу собирались все посты.
 _TAG_SCENES = {
@@ -606,20 +669,27 @@ def post_tags(text, rubric=""):
         else: first = "водойма"
     return "#" + first + (f" #{fish}" if fish else "")
 
-def send_post(chat, text, img):
-    """Возвращает True, если вышло с фото; False — если пришлось текстом."""
+def send_post(chat, text, img, rich=None):
+    """Возвращает True, если вышло с фото; False — если пришлось текстом. rich — тот же текст с HTML-разметкой."""
+    def send(method, field, extra, files=None):
+        if rich:
+            try: return tg(method, {"chat_id": chat, field: rich, "parse_mode": "HTML", **extra}, files, tries=3)
+            except ApiError as e:
+                if e.status != 400: raise
+                say(f"{method} с разметкой отклонён (400), отправляю без неё:", e)
+        return tg(method, {"chat_id": chat, field: text, **extra}, files, tries=3)
+    photo = lambda: {"photo": ("fish.jpg", img, "image/jpeg")}
     if img:
         try:
-            if len(text) <= 1024:
-                tg("sendPhoto", {"chat_id": chat, "caption": text}, {"photo": ("fish.jpg", img, "image/jpeg")}, tries=3)
+            if len(text) <= 1024: send("sendPhoto", "caption", {}, photo())
             else:
-                tg("sendPhoto", {"chat_id": chat}, {"photo": ("fish.jpg", img, "image/jpeg")}, tries=3)
-                tg("sendMessage", {"chat_id": chat, "text": text, "disable_web_page_preview": True})
+                tg("sendPhoto", {"chat_id": chat}, photo(), tries=3)
+                send("sendMessage", "text", {"disable_web_page_preview": True})
             return True
         except ApiError as e:
             if e.status != 400: raise
             say("sendPhoto отклонён (400), публикую текстом:", e)
-    tg("sendMessage", {"chat_id": chat, "text": text, "disable_web_page_preview": True})
+    send("sendMessage", "text", {"disable_web_page_preview": True})
     return False
 
 # ───────────────────────── Cloudflare Workers AI ─────────────────────────
@@ -797,13 +867,13 @@ def slot_for(now, posted, force=False):
 def cmd_post(a):
     plan = load_plan(a.plan); st = load_state(a.state); now = kyiv_now()
     slot, status = slot_for(now, posted_dates(st), a.force)
-    say(f"Киев сейчас: {now:%Y-%m-%d %H:%M}; день: {slot[:10]}; следующий пост: №{st['next_index'] + 1} из {len(plan)}")
+    row, moved = pick_post(plan, st, dt.date.fromisoformat(slot[:10]))
+    say(f"Киев сейчас: {now:%Y-%m-%d %H:%M}; день: {slot[:10]}; следующий пост: №{row['n'] if row else '—'}; пройдено строк плана: {st['next_index']} из {len(plan)}")
     if not a.force:
         if status == "outside": say(f"Сейчас вне окна публикации ({WINDOW[0]}:00–{WINDOW[1]}:00 по Киеву). Ничего не делаю."); return 0
         if status == "done": say(f"Пост за {slot[:10]} уже опубликован. Ничего не делаю."); return 0
-    if st["next_index"] >= len(plan):
+    if row is None:
         alert("🏁 План постов закончился — публиковать больше нечего."); return 0
-    row = plan[st["next_index"]]
     if a.dry_run:
         say(f"[dry-run] пост №{row['n']} · {row['rubric']}\n{row['text']}\nзапасной промпт: {rubric_prompt(row['rubric'])}"); return 0
     chat = env("CHANNEL_ID")
@@ -812,8 +882,8 @@ def cmd_post(a):
     say(f"промпт ({src}): {prompt}")
     for p in problems: say("  проблема:", p)
     tags = post_tags(row["text"], row["rubric"]); say("хештеги:", tags)
-    with_photo = send_post(chat, row["text"] + "\n\n" + tags, img)          # если упадёт — исключение, состояние не меняется
-    st["next_index"] += 1
+    with_photo = send_post(chat, row["text"] + "\n\n" + tags, img, bold_title(row["text"], row["rubric"]) + "\n\n" + tags)          # если упадёт — исключение, состояние не меняется
+    st.update(moved)
     st["posted_slots"].append(slot)
     st["log"].append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                       "photo": with_photo, "prompt_src": src, "prompt": prompt})
