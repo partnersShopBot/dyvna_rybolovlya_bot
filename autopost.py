@@ -68,12 +68,12 @@ NLB, NLA = "(?<![а-яіїєґ])", "(?![а-яіїєґ])"
 SPECIES = [  # (как называем по-украински, по-английски, регулярное выражение)
     ("сом", "wels catfish", r"сом(?:а|у|і|ом|ові|ів|и|ам|ами|ик\w*)?"), ("щука", "northern pike", r"щук\w*"),
     ("окунь", "perch", r"окун\w*"), ("короп", "common carp", r"короп\w*"), ("судак", "zander", r"судак\w*"),
-    ("лящ", "bream", r"лящ\w*"), ("плотва", "roach", r"плотв\w*"), ("карась", "crucian carp", r"карас\w*"),
+    ("лящ", "bream", r"лящ\w*"), ("плотва", "roach", r"плотв\w*|плотиц\w*|плітк\w*|плітц\w*"), ("карась", "crucian carp", r"карас\w*"),
     ("райдужна форель", "rainbow trout", r"райдужн\w*\s+форел\w*"), ("струмкова форель", "brown trout", r"(?:струмков\w*|озерн\w*)\s+форел\w*|кумж\w*"),
     ("форель", "trout", r"форел\w*"), ("лосось", "salmon", r"лосос\w*"), ("харіус", "grayling", r"харіус\w*"),
     ("налим", "burbot", r"налим\w*|минь|мин(?:я|ю|ем)"), ("лин", "tench", r"лин(?:а|у|ом|ів|и|ам|ами|ові)?"),
     ("жерех", "asp", r"жерех\w*"), ("голавль", "chub", r"голавл\w*|головень|головн(?:я|ю|ем|ів|ям|ями)"), ("йорж", "ruffe", r"йорж\w*"),
-    ("вугор", "eel", r"вугор\w*"), ("осетер", "sturgeon", r"осетр\w*|осетер\w*"), ("верховодка", "bleak", r"уклей\w*|уклій\w*|верховодк\w*"),
+    ("вугор", "eel", r"вугор\w*|вугр\w*"), ("осетер", "sturgeon", r"осетр\w*|осетер\w*"), ("верховодка", "bleak", r"уклей\w*|уклій\w*|верховодк\w*"),
     ("товстолоб", "silver carp", r"товстолоб\w*"),
     ("сазан", "wild carp", r"сазан\w*"), ("білий амур", "grass carp", r"(?:білий|білого|білому|білим|білі|білих|білими)\s+амур\w*"),
     ("густера", "white bream", r"густер\w*"), ("бичок", "round goby", r"бич(?:ок|к\w*)"), ("чехонь", "sabrefish", r"чехон\w*"),
@@ -172,17 +172,296 @@ def reject_reason(p, text):
         if re.search(r"\b" + en, low) and not re.search(ua, text, re.I): return f"выдумка: {en}"
     return None
 
-def enforce_species(p, species):
-    """На картинке ровно одна рыба — первая из поста. Её название, латинское название и проверенные приметы ставятся В НАЧАЛО промпта
-    (рисующая модель сильнее слушает начало), а названия других рыб и «стаи рыб» из сцены вычищаются, чтобы не получался гибрид."""
-    if not species: return p
-    en = species[0][1]; look = LOOK.get(en); lat = LATIN.get(en)
-    dn = DRAW_NAME.get(en, en); short = dn.split(",")[0]
-    lead = f"A single {short}" + (f" ({lat})" if lat else "") + (dn[len(short):] if dn != short else "") + ("" if en in NO_GENERIC else ", realistic natural proportions and normal-sized fins") + ", the only fish in the picture, side view of the whole fish."
-    if look: lead += f" The {short} has {look[0]}."
-    if p.startswith(lead): return p
-    scene = re.sub(re.escape(en), short, p, flags=re.I) if short != en else p
-    others = {e for _, e, _ in SPECIES if e != en and e.lower() not in en.lower() and en.lower() not in e.lower()}
+# ───────────── главное в картинке: то, о чём пост ─────────────
+# Рисующая модель слушает начало промпта, поэтому предмет поста (лёд, поводок, катушка, жабры, гроза…) ставится ПЕРВОЙ фразой.
+# Тема берётся из первого предложения поста (это его заголовок), и только если там её нет — из остального текста.
+# Виды: env — место и погода; thing — предмет крупным планом (рыба не рисуется, если её нет в заголовке);
+#       part — часть тела рыбы; act — что рыба делает. {fish} заменяется на рыбу из поста.
+TOPICS = (
+    # лёд и зима
+    ("ice_hole", "env", r"\bлун(?:к\w*|ок)\b|\bополон\w*|\bрятувал(?:к\w*|ок)\b|\bльодобур\w*|\bпешн\w*", "A round hole drilled through thick white ice on a frozen lake, dark water inside the hole, ice shavings around it", "ice hole"),
+    ("ice", "env", r"(?<!як по )(?<!шматочок )(?<!кристали )(?<!кристалів )(?<!кристалами )(?<!для )(?:\bлід\b|\bльод(?!овик|обур)\w*|\bкриг\w*|підльод\w*|підлідн\w*|льодостав\w*|першолід\w*|\bшуг[аиоу]\b)", "Underwater view looking up at a thick solid sheet of white winter ice covering the entire water surface, dim cold light through the ice, dark winter water", "ice"),
+    ("snow", "env", r"(?<![\"«])\bсніг(?:у|ом|и|ів)?\b(?![\"»])|снігопад\w*|сніготанен\w*|заметіл\w*|хуртовин\w*", "Winter lake shore covered with white snow, snowflakes falling over dark water", "snow"),
+    ("frost", "env", r"\bмороз\w*|заморозк\w*|паморозь|\bіне[йю]\w*", "Frosty winter morning, white hoarfrost on reeds at the edge of cold water", "frost"),
+    # погода
+    ("storm", "env", r"\bгроз(?:а|и|у|ою|і|ов\w+)\b|(?<!-)\bблискавк\w*|\bблискавок\b|\bгрому\b|\bгрім\b", "Dark thunderstorm sky with a bright lightning bolt over a lake", "lightning"),
+    ("fog", "env", r"\bтуман\w*", "Thick white fog lying over the water of a lake at dawn", "fog"),
+    ("rain", "env", r"\bдощ(?!ов\w+ черв)(?!овик)\w*|\bзлив(?:а|и|у|ою|і)\b|\bград(?:у|ом)?\b", "Heavy rain, many raindrops splashing on the water surface under a grey sky", "rain"),
+    ("rainbow_oil", "env", r"нафт\w*|забруднен\w*|пестицид\w*|добрив\w*", "Polluted river water with a dirty film and foam on the surface near the bank", "polluted water"),
+    ("flood", "env", r"\bповін\w*|паводк\w*|паводок\w*|\bрозлив\w*", "Spring flood, high muddy river water covering meadow grass and bushes", "flood water"),
+    ("wind", "env", r"\bвіт(?:ер|р(?:у|ом|і|и|ів|ами|ах))\b|\bвітр(?:ян|ов)\w*|\bшторм\w*|\bштормов\w*|\bбриз\w*|\bсейш\w*", "Strong wind on a lake, choppy waves with white crests rolling to the shore, bent reeds", "waves"),
+    ("eclipse", "env", r"\bзатемненн\w+ сонця|\bсонячн\w+ затемненн\w*", "Solar eclipse over a dark lake, black sun disk with a bright ring reflected in the water", "solar eclipse"),
+    ("whiskers", "part", r"\bвус(?:а|и|ів|ами|ах|ик\w*)\b", "Close side view of the head of a {fish}, barbels near its mouth touching the bottom", "barbels"),
+    ("calm", "env", r"\bштил\w*|безвітр\w*|поверхнев\w+ (?:плівк\w*|натяг\w*)", "Perfectly calm mirror-like water surface of a lake, close-up at water level", "calm mirror surface"),
+    ("cloud", "env", r"\bхмар(?!к[аиоу] прикорм)(?!у прикорм)\w*|похмур\w*", "Heavy grey clouds over a dark quiet lake", "clouds"),
+    ("moon", "env", r"\bмісячн\w+ (?:світл\w*|освітл\w*|фаз\w*|ноч\w*|ніч|цикл\w*|календар\w*)|\bповн\w+ місяц\w*|\bфаз\w+ місяц\w*|повнолун\w*|\bмолодик\w*|гравітац\w+ місяц\w*", "Night lake under a big bright full moon, moonlight path on the water", "full moon"),
+    ("night", "env", r"\bвночі\b|\bніч\b|\bночі\b|\bночами\b|\bнічн\w+|опівноч\w*|\bсутінк\w*|\bсутінк(?:ах|ів)\b", "Night at the lake, deep darkness, faint moonlight on black water", "night darkness"),
+    ("dawn", "env", r"\bсвітан\w*|\bсвітанок\w*|\bсхід сонця|\bзорі\b|\bзаход\w* сонця|\bзахід сонця", "Orange dawn sky over a calm lake, low sun reflected in the water", "dawn light"),
+    ("heat", "env", r"\bспек(?:а|и|у|ою|і)\b|\bспекотн\w+", "Blazing midday summer sun over warm shallow lake water, strong glare", "blazing sun"),
+    ("pressure", "env", r"атмосферн\w+ (?:тиск\w*|фронт\w*)|\bбарометр\w*|\bбаричн\w*|падінн\w+ тиску|тиск падає", "Close-up of a round brass barometer on a wooden pier, dark weather front over the lake behind it", "barometer"),
+    ("autumn", "env", r"\bосін(?:ь|н\w+)\b|\bвосени\b|опал\w+ лист\w*|листопад\w*|гнитт\w+ лист\w*", "Autumn river, yellow fallen leaves floating on dark cool water", "autumn leaves"),
+    ("spring", "env", r"\bвесн(?:а|и|у|ою|ян\w+)\b|\bнавесні\b", "Early spring river bank, fresh green buds on willow branches above clear cold water", "spring"),
+    # водоём
+    ("weeds", "env", r"\bводорост\w*|\bряск\w*|\bлататт\w*|\bзарост(?:і|ей|ях|ям|ями)\b|\bрдест\w*|\bкушир\w*|\bелоде\w*|макрофіт\w*|\bводн\w+ рослин\w*|підводн\w+ рослин\w*|рослинн\w*|\bглечик\w+ жовт\w*", "Dense green underwater water plants filling the picture, sunlight between the leaves", "water plants"),
+    ("reeds", "env", r"\bочерет\w*|\bкомиш\w*|\bрогіз|\bрогоз\w*|\bосок\w*", "Tall green reeds standing in shallow lake water", "reeds"),
+    ("bloom", "env", r"цвітінн\w+ (?:води|водой\w*)|\bцвіл\w+ вод\w*|\bцвіте\b|фітопланктон\w*|ціанобактер\w*", "Green blooming lake water full of tiny algae, thick green surface", "green blooming water"),
+    ("snag", "env", r"\bкоряг\w*|\bкоряж\w*|\bзатоплен\w+ (?:дерев\w*|кущ\w*|ліс\w*|пн\w*|колод\w*)|\bтопляк\w*|\bпн[іиь]\w*\b|бобр\w*", "Sunken tree trunks and tangled branches on a river bottom, underwater view", "sunken trees"),
+    ("rocks", "env", r"\bкамін(?:ь|н\w*)|\bкамен\w*|\bвалун\w*|\bгальк\w*|\bгравій\w*|\bкам'ян\w*|\bбров[ок]\w*", "Large boulders and gravel on a river bottom, underwater view", "boulders"),
+    ("mud", "env", r"\bмул(?:у|ом|і|ист\w*)?\b|\bнамул\w*|\bзамул\w*|сірковод\w*|\bметан\w*|\bторф\w*|донн\w+ відклад\w*", "Soft dark mud on a lake bottom with small gas bubbles rising, underwater view", "dark mud"),
+    ("sand", "env", r"\bпіс(?:ок|ку|ком|ку)\b|\bпіщан\w*|\bкос[аиу] річк\w*", "Rippled clean sand on a river bottom, underwater view", "sand"),
+    ("clay", "env", r"\bглин(?:а|и|у|ою|ян\w+|ист\w+)\b|обвал\w* берег\w*", "Steep clay river bank crumbling into the water", "clay bank"),
+    ("turbid", "env", r"\bкаламут\w*|\bмутн\w*|завис\w+ част\w*|\bзавис(?:ь|і)\b", "Muddy brown turbid water with floating particles, underwater view, low visibility", "muddy water"),
+    ("clear", "env", r"\bпрозор\w+ вод\w*|прозор\w+ води|\bпрозорість вод\w*|\bпрозорост\w+ вод\w*", "Crystal clear underwater view of a lake, sun rays going down to the bottom", "clear water"),
+    ("whirl", "env", r"\bвир(?:и|у|ів|ом)?\b|\bводоверт\w*|\bзворотн\w+ теч\w*|\bтурбулент\w*|\bзавихр\w*|\bвихор\w*|\bвихр\w*|\bвихров\w*", "Swirling whirlpool and eddies on the surface of a river", "whirlpool"),
+    ("rapids", "env", r"\bперекат\w*|\bпоріг\b|\bпорог(?:и|ів|ах|ами)\b|\bводоспад\w*|\bдамб\w*|\bгребл\w*|\bшлюз\w*|\bгес\b|\bаерац\w*", "Fast white water rushing over stones, foam and splashes", "white water"),
+    ("current", "env", r"\bтеч(?:ія|ії|ію|ією|ій)\b|\bрічков\w+ пот\w*|\bструм(?:ен|ін)\w*|\bпоток\w* вод\w*|\bрусл\w*|\bрічк\w*|\bрік\b|\bрічок\b", "Strong current of a wide river, flowing water with stream lines on the surface", "flowing river"),
+    ("spring_water", "env", r"\bджерел(?:о|а|ьн\w+|ах|ами)?\b(?! (?:білк|енерг|вуглев|живлен|світл|струм|звук|запах|аміно|протеїн|корму|їжі|інформ|поживн))", "Underground spring on a lake bottom, clear cold water lifting grains of sand, underwater view", "spring"),
+    ("thermo", "env", r"\bтермоклін\w*|\bстратифікац\w*|\bгіполімн\w*|\bепілімн\w*|\bметалімн\w*|\bтемператур\w+ (?:шар\w*|стриб\w*|бар'єр\w*)", "Underwater view of a lake with two distinct layers: warm light green water above, dark cold blue water below", "two water layers"),
+    ("deep", "env", r"\bям(?:а|и|у|ою|і|ах|ами)?\b|\bглибок\w+ (?:зон\w*|вод\w*|місц\w*|кар'єр\w*)|\bглибин\w*|\bзвал\w*|\bкар'єр\w*|\bкаскад\w*|\bпрірв\w*|гідростатич\w*", "Underwater slope falling into a deep dark pit, light fading into black depth", "deep pit"),
+    ("shallow", "env", r"\bмілин\w*|\bмілковод\w*|\bмілк\w+ (?:зон\w*|вод\w*)", "Sunlit shallow water over a sandy bottom near the shore, underwater view", "shallow water"),
+    ("bubbles", "env", r"\bбульбашк\w*|\bкисн(?:ю|ем|ев\w+|і)\b|\bкисень\b|\bозон\w*|\bгазообмін\w*|\bкавітац\w*", "Many small bright air bubbles rising through clear water, underwater view", "air bubbles"),
+    ("light", "env", r"\bсонячн\w+ (?:світл\w*|пром\w*|день|дні|дн\w*)|\bпромен(?:і|ів|ями|ях)\b|\bпромін\w*|\bультрафіолет\w*|\bуф-\w*|\bспектр\w*|\bпоглинанн\w+ світл\w*|\bзаломл\w*|\bрефракц\w*|\bснелл\w*|\bсвітл(?:о|а|ом|ов\w+)\b", "Underwater view looking up at the surface, bright sun rays breaking through the water", "sun rays"),
+    ("shade", "env", r"\bтін(?:ь|і|ей|ях|ями|ню)\b", "Dark shadow of a fallen tree on sunlit shallow water", "shadow"),
+    ("bridge", "env", r"\bмост(?:и|у|ом|ів|ах|ов\w+)\b|\bміст\b|\bпал(?:і|ь|ями)\b|\bпірс\w*", "Concrete bridge pillars standing in river water", "bridge pillars"),
+    ("plankton", "env", r"\b(?:зоо)?планктон\w*|\bдафні\w*|\bциклоп\w*|\bрачк\w*", "Cloud of tiny zooplankton crustaceans in green water, macro underwater photo", "plankton"),
+    # еда рыбы и насадки
+    ("bloodworm", "thing", r"\bмотил\w*|\bхірономід\w*", "Macro photo of a heap of bright red bloodworm larvae on a wet hand-sized dish", "red bloodworms"),
+    ("maggot", "thing", r"\bопариш\w*", "Macro photo of white maggots in a small bait box", "maggots"),
+    ("worm", "thing", r"\bчерв['’]?як\w*|\bвиповз(?:ок|к\w*)|\bгно[йю]\w* черв\w*", "Macro photo of an earthworm on dark wet soil", "earthworm"),
+    ("mollusc", "thing", r"\bмушл\w*|\bмолюск\w*|\bперлівниц\w*|\bбеззубк\w*|\bдрейсен\w*|\bравлик\w*", "Freshwater mussels and snails on a lake bottom, close-up", "mussels"),
+    ("crayfish", "thing", r"\bрак(?:и|а|ів|ами|ом)?\b|\bракоподібн\w*|\bлиняння рак\w*", "Freshwater crayfish with claws on a stony bottom, close-up", "crayfish"),
+    ("frog", "thing", r"\bжаб\w*", "Green frog among lily pads at the water surface, close-up", "frog"),
+    ("insect", "thing", r"\bкомах\w*|\bметелик\w*|\bодноден\w*|\bбабк\w*|\bхрущ\w*|\bковалик\w*|\bкапустянк\w*|\bкомар\w*|\bличинк\w*|\bручейник\w*|\bволохокрил\w*|\bмух\w*|\bмуш\w*", "Mayfly sitting on the water surface, macro photo with ripples", "mayfly"),
+    ("corn", "thing", r"\bкукурудз\w*", "Close-up of yellow sweet corn kernels on a fishing hook", "corn kernels"),
+    ("boilie", "thing", r"\bбойл\w*|\bпоп-?ап\w*|\bдамбел\w*|\bпелетс\w*|\bпелет\w*", "Close-up of round brown carp boilies and pellets in a wooden bowl", "boilies"),
+    ("grain", "thing", r"\bгорох\w*|\bперлов\w*|\bпшениц\w*|\bконопл\w*|\bячм\w*|\bзерн\w*|\bнут\b|\bтигров\w+ горіх\w*|\bпшон\w*|\bбоби\b|\bмакух\w*|\bжмих\w*", "Close-up of boiled wheat, peas and hemp seeds for fishing bait in a wooden bowl", "grain bait"),
+    ("dough", "thing", r"\bтіст(?:о|а|ом)\b|\bхліб\w*|\bманк\w*|\bмамалиг\w*|\bсухар\w*|\bпаніров\w*|\bборошн\w*", "Close-up of soft dough bait and bread crumbs on a wooden board", "dough bait"),
+    ("salt", "thing", r"\bсіль\b|\bсолі\b(?! (?:у|в) тіл)|\bсіллю\b|\bсолон\w*", "Close-up of coarse white salt crystals next to a bowl of fishing groundbait on a wooden table", "salt"),
+    ("spice", "thing", r"\bчасник\w*|\bспеці[яїйю]\w*|\bаніс\w*|\bкоріандр\w*|\bкмин\w*|\bкориц\w*|\bперц\w*|\bперець\b|\bкапсаїцин\w*|\bкуркум\w*|\bваніл\w*|\bгвоздик\w*|\bкава у прикорм\w*", "Close-up of garlic, spices and seeds beside a bowl of fishing groundbait on a wooden table", "spices"),
+    ("oil", "thing", r"\bолі(?:я|ї|ю|єю|й|ями)\b|\bжир(?:и|ів|у|ами|ов\w+)\b(?! плав| риб| відкл| запас)|\bліпід\w*", "Close-up of golden oil pouring from a glass bottle into fishing groundbait", "golden oil"),
+    ("sweet", "thing", r"\bмеляс\w*|\bпаток\w*|\bцук(?:ор|р\w+)\b|\bглюкоз\w*|\bфруктоз\w*|\bмед(?:у|ом)?\b|\bсироп\w*|\bпідсолоджув\w*", "Close-up of dark thick molasses syrup pouring into fishing groundbait", "syrup"),
+    ("dye", "thing", r"\bбарвник\w*|\bфлуоресцент\w*|\bфлюоресцент\w*|\bколір (?:бойл\w*|насадк\w*|прикорм\w*)", "Close-up of bright red, yellow and pink carp baits in small jars", "bright coloured baits"),
+    ("protein", "thing", r"\bрибн\w+ борошн\w*|\bпротеїн\w*|\bбілк(?:а|и|у|ом|ів|ов\w+)\b|\bказеїн\w*|\bкров['’]ян\w+ борошн\w*", "Close-up of brown fish meal powder and fresh dough for carp boilies on a wooden table", "fish meal powder"),
+    ("aroma", "thing", r"\bароматиз\w*|\bаромат\w*|\bатрактант\w*|\bатрактив\w*|\bамінокисл\w*|\bбетаїн\w*|\bефірн\w+|(?<!молочної )(?<!молочною )(?<!молочна )\bкислот(?!н)\w*|\bфермент\w*|\bензим\w*|\bпідсилювач\w* смак\w*|\bекстракт\w*|\bгліцерин\w*|\bглутамат\w*|\bгутамат\w*|\bприлип(?:к\w*|ок)\b|\bліквід\w*|\bдип(?:и|у|ів|ами)?\b", "Small glass bottles of liquid fishing bait flavour beside a bowl of bait balls on a wooden table, close-up", "bait flavour bottles"),
+    ("groundbait", "thing", r"\bприкорм\w*|\bпідгодов\w*|\bпідгодівл\w*|\bпринад\w*|\bкормов\w+ пляма|\bпва\b|\bpva\b", "Bucket of moist crumbly groundbait with pressed bait balls on a river bank, close-up", "groundbait"),
+    ("livebait", "thing", r"\bжив(?:ець|ц\w+)\b|\bкружк\w*|\bжерлиц\w*", "Small live bait fish in a clear water bucket, close-up", "bait fish"),
+    # снасти
+    ("leader", "thing", r"\bповід(?:ець|к\w*|ц\w*|ков\w*)|\bповодо?к\w*|\bшок-?лідер\w*|\bлідер(?:а|и|ів|ом)?\b|\bлідкор\w*|\bструн(?:а|и|і|у|ою|ний|ні|них)\b", "Extreme close-up of a thin steel wire fishing leader with a swivel and a snap", "wire leader"),
+    ("fluoro", "thing", r"\bфлюорокарбон\w*|\bфторокарбон\w*", "Extreme close-up of a spool of transparent fluorocarbon fishing line", "transparent line"),
+    ("knot", "thing", r"\bвуз(?:ол|л\w*)\b", "Extreme macro photo of a tight fishing knot tied on a line at a metal ring", "knot"),
+    ("line", "thing", r"\bволосін\w*|\bжилк\w*|\bмонофіл\w*|\bнейлон\w*|\bліск\w*", "Extreme close-up of a spool of clear monofilament fishing line", "fishing line"),
+    ("braid", "thing", r"\bшнур\w*|\bплетін\w*|\bплетен\w*|\bполіетилен\w*|\bpe\b|\bdyneema\b", "Extreme close-up of green braided fishing line on a reel spool", "braided line"),
+    ("hook", "thing", r"\bгач(?:ок|к\w*)|\bтрійник\w*|\bжал(?:о|а|ом)\b|\bборідк\w*|\bофсет\w*|\bдвійник\w*|\bцівк\w*", "Extreme macro photo of a sharp steel fishing hook", "fishing hook"),
+    ("sinker", "thing", r"\bвантаж\w*|\bгрузил\w*|\bсвинц\w*|\bсвинец\w*|\bвольфрам\w*|\bчебурашк\w*|\bогрузк\w*", "Close-up of metal fishing sinkers of different shapes on dark wood", "sinkers"),
+    ("feederbasket", "thing", r"\bфідерн\w+ годівниц\w*|\bгодівниц\w*|\bкормуш(?:к\w*|ок)\b|\bметод-?фідер\w*|\bметод\b", "Close-up of a wire feeder basket filled with groundbait, hanging on a line", "feeder basket"),
+    ("rig", "thing", r"\bмонтаж\w*|\bоснастк\w*|\bоснащенн\w*|\bриг(?:у|и|ом|ів)?\b|\brig\b|\bкарабін\w*|\bвертлюг\w*|\bвертлюж\w*|\bзастібк\w*|\bстопор\w*|\bдроп-?шот\w*|\bкаролін\w*|\bтехас\w*", "Close-up of a neat fishing rig on a wooden board: hook, line, swivel and sinker", "fishing rig"),
+    ("float", "thing", r"\bпоплав(?:ок|ц\w*|к\w*|ков\w*)|\bваглер\w*|\bантен(?:а|и|у|ою)\b", "Close-up of a red-tipped fishing float standing in calm water with ripples", "fishing float"),
+    ("spoon", "thing", r"\bблеш\w*|\bвертуш(?:к\w*|ок)\b|\bблешень\b|\bколивал(?:к\w*|ок)\b|\bколебалк\w*|\bпелюстк\w*|\bкастмайстер\w*|\bпількер\w*", "Shiny metal spoon lure moving through clear water, close-up underwater photo", "spoon lure"),
+    ("spinnerbait", "thing", r"\bспіннербейт\w*|\bбаззбейт\w*|\bбазбейт\w*|\bчаттербейт\w*", "Spinnerbait lure with shiny blades and a silicone skirt in clear water, close-up", "spinnerbait"),
+    ("topwater", "thing", r"\bпоппер\w*|\bпопер\w*|\bволкер\w*|\bстікбейт\w*|\bповерхнев\w+ (?:приман\w*|воблер\w*)|walking the dog", "Topwater popper lure splashing on the water surface, close-up", "popper lure"),
+    ("wobbler", "thing", r"\bвоблер\w*|\bкренк\w*|\bмінноу\w*|\bджерк\w*|\bсвімбейт\w*|\bглайдер\w*|\bраттлін\w*|\bвіб(?:и|а|ів|ами)\b|\bтвіч\w*", "Painted minnow crankbait lure swimming in clear water, close-up underwater photo", "crankbait lure"),
+    ("balancer", "thing", r"\bбалансир\w*", "Ice-fishing balancer jig lure shaped like a small fish hanging on a line in dark water, close-up", "balancer lure"),
+    ("tungstenjig", "thing", r"\bмормишк\w*", "Tiny shiny tungsten ice-fishing jig with a small hook on a fingertip, macro photo", "tiny jig"),
+    ("softlure", "thing", r"\bсилікон(?!ов\w+ (?:мастил|змаз|стопор))\w*|\bмандул\w*|\bтвістер\w*|\bвіброхв\w*|\bджиг\w*|\bслаг\w*|\bпоролон\w*|\bедибл\w*|\bїстівн\w+ гум\w*", "Soft plastic paddle-tail lure on a jig head, close-up", "soft lure"),
+    ("fly", "thing", r"\bнахлист\w*|\bстример\w*|\bштучн\w+ мух\w*", "Close-up of a hand-tied artificial fishing fly", "artificial fly"),
+    ("lure", "thing", r"\bприман\w*|\bпровод(?:к\w*|ок)\b", "Fishing lure moving through clear green water, close-up underwater photo", "fishing lure"),
+    ("drag", "thing", r"\bфрикці\w*|\bгальм\w*", "Extreme close-up of the front drag knob and spool of a metal fishing reel", "reel drag knob"),
+    ("reel", "thing", r"\bкотуш\w*|\bнескінченн\w+ гвинт\w*|\bшпул\w*|\bпідшипник\w*|\bмультиплік\w*|\bбайтран+ер\w*|\bбейтран+ер\w*|\bпередавальн\w+ числ\w*|\bротор\w*|\bмастил\w*|\bлісоуклад\w*|\bредуктор\w*|\bшестерн\w*|\bшестерен\w*|\bролик\w*", "Close-up of a shiny spinning fishing reel, metal details in sharp focus", "fishing reel"),
+    ("guides", "thing", r"\bкілець\w*|\bкільц\w*|\bтюльпан\w*|\bpitch\b|\btorzite\b", "Extreme close-up of ceramic guide rings on a fishing rod with a line passing through", "rod guide rings"),
+    ("rod", "thing", r"\bвуди?л\w*|\bвудк\w*|\bспінінг\w*|\bбланк\w*|\bкарбон(?:у|ом|і)?\b|\bвуглецев\w+ волок\w*|\bграфіт\w*|\bфідер\w*|\bквівертип\w*|\bвершинк\w*|\bкастинг\w*|\bматчев\w*|\bбольон\w*|\bмахов\w*|\bкомел\w*|\bкомл\w*|\bмодул\w+ пруж\w*|\bстрій\b|\bручк\w+ вуд\w*|\bпробк\w*", "Fishing rod bending over a wooden pier by the water, close-up of the carbon rod blank", "fishing rod"),
+    ("bite_alarm", "thing", r"\bсигналізатор\w*|\bсвінгер\w*|\bрод-?под\w*|\bбубонц\w*|\bдзвіноч\w*", "Electronic bite alarm with a glowing light under a carp rod on a rod pod, close-up", "bite alarm"),
+    ("net", "thing", r"\bпідсак\w*|\bпідсач\w*|\bсадок\b|\bсадк(?:у|а|ом|ів|и)\b|\bкукан\w*|\bліпгрип\w*|\bкарпов\w+ мат\w*", "Wet landing net lying on green grass by the water, close-up", "landing net"),
+    ("sonar", "thing", r"\bехолот\w*|\bсонар\w*|\bдатчик\w*|\bтрансд\w*|\bп'єзо\w*|\bsidescan\w*|\bdownscan\w*|\bstructure\w*|\blivescope\w*|\bchirp\b|\bgps\w*|\bcht\b|\bкартплот\w*|\bгідролокат\w*|\bультразвук\w*|\bскануван\w*(?! сом)|\bкгц\b|\bекран\w* (?:ехолот\w*|сонар\w*|картплот\w*|структур\w*)|\bactive\b|\bactivetarget\b|\bgenesis\b|\bпікс\w*|\bнавігац\w*|\bвейпоінт\w*|\bкарт(?:а|и|у|ою|ограф\w*)? глибин\w*", "Fish finder screen glowing on a boat console, colourful sonar picture of the bottom, lake behind", "fish finder screen"),
+    ("glasses", "thing", r"\bполяриз\w*|\bполяро\w*|\bокуляр\w*|\bлінз\w*|\bбінокл\w*", "Polarized fishing sunglasses held above the water, clear view of the bottom through the lens", "polarized glasses"),
+    ("camera", "thing", r"\bкамер(?:а|и|у|ою)\b(?! зр)", "Small underwater fishing camera with lights in dark green water, close-up", "underwater camera"),
+    ("lamp", "thing", r"\bліхтар\w*", "Glowing headlamp on a wooden pier at night beside a lake", "headlamp"),
+    ("battery", "thing", r"\bакумулятор\w*|\bбатаре\w*|\bзапобіжник\w*|\bпроводк[аиу] живленн\w*|\bелектрожив\w*|\bлітієв\w*", "Marine battery with cables inside a fishing boat, close-up", "boat battery"),
+    ("boat", "thing", r"\bчов(?:ен|н\w*)\b|\bкатер\w*|\bмотор\w*|\bякір\w*|\bякор\w*|\bгвинт\w*|\bкорпус\w+ човн\w*|\bвесл\w*|\bтролінг\w*|\bсплав(?:ом|у)\b", "Small fishing boat on a calm river, side view", "fishing boat"),
+    ("clothes", "thing", r"\bодяг\w*|\bgore-?tex\b|\bтермобіл\w*|\bкуртк\w*|\bчоб(?:оти|іт)\w*|\bчобіт\w*|\bвейдерс\w*|\bзаброд\w*|\bмембран\w+ (?:одяг\w*|ткан\w*|кост\w*)|\bшкарпет\w*|\bрукавич\w*|\bкостюм\w*|\bфліс\w*|\bнеопрен\w*|\bкапелюх\w*|\bкепк\w*", "Fishing jacket and rubber boots drying on a wooden fence by a lake", "fishing clothes"),
+    ("knife", "thing", r"\bнож(?:а|ем|ів)\b(?! льодо)|\bфілейн\w*|\bфіле\b|\bфілетув\w*", "Fishing knife on a wooden board by the water, close-up", "knife"),
+    ("soup", "thing", r"\bюшк\w*|\bвух[аи]\b|\bказан\w*|\bвогнищ\w*|\bбагатт\w*|\bкотелок\w*|\bкопчен\w*|\bкоптил\w*|\bсмажен\w*|\bкухн\w*|\bм'ясо рибу?\b", "Pot of fish soup steaming over a campfire on a river bank", "campfire pot"),
+    ("tea", "thing", r"\bтермос(?:а|у|ом|и|ів|і)?\b|\bча(?:й|ю|єм)\b|\bкав(?:а|и|у|ою)\b(?! з молоком)", "Steaming cup of tea from a thermos on a wooden pier at dawn", "steaming cup"),
+    ("tent", "thing", r"\bнамет\w*|\bспальн\w*|\bкарпов\w+ ліжк\w*|\bрозкладачк\w*|\bкріс(?:ло|ла|лі)\b|\bстільч\w*", "Green fishing tent and a folding chair on a lake shore", "fishing tent"),
+    ("box", "thing", r"\bящик\w*|\bкоробк\w*|\bкоробоч\w*|\bрюкзак\w*|\bбагажник\w*|\bорганайзер\w*", "Open tackle box full of lures and hooks, close-up", "tackle box"),
+    ("magnet", "thing", r"\bмагнітн\w+ (?:пол\w*|бур\w*)|\bмагніторец\w*|\bгеомагніт\w*", "Compass on a wet wooden pier above dark lake water, green aurora light in the sky", "compass"),
+    ("electro", "act", r"\bелектро(?!жив|двиг|мотор)\w*|\bелектрич\w+ (?:пол\w*|імпульс\w*|розряд\w*|сигнал\w*)|\bампул\w*|\bлоренц\w*", "Side view of a whole {fish} in dark water, faint glowing electric field lines around its head", "glowing field"),
+    # рыба: части тела
+    ("lateral", "part", r"\bбічн\w+ ліні\w*|\bбокова ліні\w*|\bневромаст\w*|\bнейромаст\w*", "Side view of a whole {fish}, the lateral line along the middle of its flank clearly visible", "lateral line"),
+    ("eye", "part", r"\bок(?:о|а|ом)\b|\bочі\b|\bоч(?:ей|има|ах)\b|\bзір\b|\bзор(?:у|ов\w+|ом)\b|\bзіниц\w*|\bсітківк\w*|\bтапетум\w*|\bкришталик\w*|\bколбоч\w*|\bпаличк\w*|\bбачить\b|\bбачать\b|\bкольоросприй\w*|\bкольоров\w+ зір", "Close side view of the head of a {fish}, its eye in very sharp focus", "eye"),
+    ("gills", "part", r"\bзябр\w*|\bзябер\w*|\bдиханн\w*|\bдихає\b|\bдихати\b", "Close side view of the head of a {fish}, gill cover slightly open, red gills visible", "gills"),
+    ("nose", "part", r"\bнюх\w*|\bніздр\w*|\bзапах\w*|\bнюхов\w*|\bферомон\w*|\bхеморецеп\w*|\bсмаков\w*|\bрецептор\w*|\bсмак(?:у|ом)?\b", "Close side view of the head of a {fish} near the bottom, nostrils in sharp focus", "nostrils"),
+    ("mouth", "part", r"\bпащ\w*|\bщелеп\w*|\bзуб(?:и|ів|ами|ах)?\b|\bглотков\w*|\bрот(?:а|у|ом|ова|ов\w+)?\b|\bгуб(?:и|ами|и)\b|\bязик\w*", "Close side view of the head of a {fish} with its mouth open", "open mouth"),
+    ("scales", "part", r"\bлуск\w*|\bшкір\w*|\bслиз\w*|\bзабарвл\w*|\bпігмент\w*|\bмеланоф\w*|\bхроматоф\w*|\bкамуфляж\w*|\bепідерм\w*|\bгуанін\w*", "Side view of a whole {fish}, scales and skin pattern in very sharp detail", "scales"),
+    ("fins", "part", r"\bплавц\w*|\bплавець\b|\bхвіст\b|\bхвост\w*", "Side view of a whole {fish} with all fins spread wide", "spread fins"),
+    ("ears", "part", r"\bслух\w*|\bотоліт\w*|\bчу(?:є|ють|ти)\b|\bвеберів\w*|\bакустич\w*|\bзвук\w*|\bшум\w*|\bвібрац\w*|\bінфразвук\w*|\bрезонанс\w*|\bгідроакуст\w*|\bкрок(?:и|ів)\b", "Side view of a whole {fish} in dark water, circular sound ripples spreading through the water towards it", "ripples"),
+    ("bladder", "part", r"\bплавальн\w+ міхур\w*|\bміхур\w*", "Side view of a whole {fish} hanging motionless in midwater", "fish hanging in midwater"),
+    ("spawn", "act", r"\bнерест\w*|\bікр(?:а|и|у|ою|инк\w*|инок)\b|\bікрян\w*|\bмолок(?:и|а)\b(?= )", "Clusters of small round translucent fish eggs stuck to green water plants in shallow water, close-up underwater photo", "fish eggs"),
+    ("fry", "act", r"\bмал(?:ьок|ьк\w*|еч\w*)\b", "Shoal of tiny fish fry in sunlit shallow water, underwater photo", "tiny fish fry"),
+    ("school", "act", r"\bзгра(?:я|ї|ю|єю|йн\w+|ями|ях)\b|\bкотел\b|\bкот(?:ла|лу|ли|лом)\b", "Tight school of many {fish} turning together underwater", "school of fish"),
+    ("sleep", "act", r"\bсон\b|\bспить\b|\bсплять\b|\bсну\b|\bанабіоз\w*|\bсплячк\w*|\bзаціпен\w*|\bметаболізм\w*|\bзимівл\w*|\bзимувал\w*", "Side view of a whole {fish} resting motionless at the bottom in dim cold water", "resting fish"),
+    ("jump", "act", r"\bстриб(?:ає|ати|ають|ок риб\w*|ки риб\w*|нув\w*)\b|\bсвічк\w*|\bвистриб\w*", "A {fish} jumping out of the water with a big splash", "jump and splash"),
+    ("fight", "act", r"\bвиважув\w*|\bвиваж\w*|\bсход(?:и|у|ів)\b|\bопір риби|\bтрофе\w*|\bривок\w*|\bривк\w*", "A hooked {fish} fighting at the water surface, splashes, tight fishing line", "splashes and tight line"),
+    ("strike", "act", r"\bатак\w*|\bполю\w*|\bзасід\w*|\bкидок\w*|\bкидк\w*|\bхижак\w*|\bздобич\w*|\bкусь\w*|\bпокльовк\w*|\bклювання\b|\bклює\b|\bклю(?:ють|вати)\b|\bпідсік\w*|\bпідсіч\w*", "Side view of a whole {fish} rushing forward to attack, water swirling behind its tail", "attacking fish"),
+    ("feed", "act", r"\bжив(?:лення|иться|ляться)\b|\bхарчув\w*|\bхарчов\w*|\bїсть\b|\bїдять\b|\bтравлен\w*|\bперетрав\w*|\bшлун\w*|\bкишк\w*|\bкишеч\w*|\bкорм(?:у|ом|и)?\b|\bбентос\w*|\bвсмокт\w*|\bгодує?\w*\b", "Side view of a whole {fish} feeding on the bottom, head down, small cloud of silt", "feeding fish"),
+    ("migrate", "act", r"\bміграц\w*|\bмігру\w*|\bвирій\b", "Side view of a whole {fish} swimming in the strong current of a clear river", "swimming fish"),
+    ("angler", "env", r"\bрибал\w*|\bрибол\w*|\bберег(?:а|у|ом|и|ів|ов\w+)?\b|\bвудіння\b|\bдружин\w*|\bкум\b|\bдід\b", "Quiet lake shore at sunrise with a fishing rod on a wooden pier", "fishing rod on the pier"),
+    ("cold", "env", r"\bхолодн\w+ вод\w*|\bтемператур\w*|\bпрогрі\w*|\bохолодж\w*|\bтепл\w+ вод\w*", "Glass thermometer dipped into lake water by a wooden pier, close-up", "water thermometer"),
+    ("chem", "env", r"\bph\b|\bлужн\w*|\bкислотн\w*|\bжорсткіст\w+ вод\w*|\bрозчинен\w*|\bмінерал\w*|\bкальці\w*|\bфосфор\w*|\bазот\w*|\bнітрат\w*", "Glass jar of lake water held up to the light on a wooden pier, close-up", "jar of water"),
+    ("fishany", "act", r"\bриб\w*", "Side view of a whole {fish} in clear green water", "fish"),
+    ("water", "env", r"\bвод(?:а|и|у|ою|і|н\w+|ойм\w*|осхов\w*)\b|\bозер\w*|\bстав(?:ок|к\w*|у|и|ів)\b|\bводой\w*|\bлиман\w*", "Wide view of a lake with reeds and a forest on the far shore, natural light", "lake"),
+)
+# темы, которые ставятся только вручную — в столбце scene файла plan_uk.csv
+TOPICS_EXTRA = {
+    "auger": ("thing", "Hand ice auger with sharp steel blades standing on a frozen lake, ice shavings around it, close-up", "ice auger"),
+    "ice_top": ("env", "Frozen lake surface seen from above, thick clear ice with long white cracks", "cracked ice"),
+    "icejam": ("env", "Ice jam on a river: piled broken ice floes blocking the flow between the banks", "ice floes"),
+    "spring_ice": ("env", "Melting ice edge on a lake in early spring, dark open water beside thin broken ice", "melting ice edge"),
+    "shuga": ("env", "Slush ice drifting on a dark open river in hard frost, steam over the water", "slush ice"),
+    "icerod": ("thing", "Short ice-fishing rod with a thin flexible nod tip over a hole in the ice, close-up", "ice-fishing rod"),
+    "icetent": ("thing", "Cube-shaped winter fishing tent standing on a snowy frozen lake", "winter tent"),
+    "tipup": ("thing", "Ice-fishing tip-up with a small red flag standing over a hole in the ice, close-up", "tip-up with a red flag"),
+    "reeds_ice": ("env", "Dry yellow reeds frozen into the ice of a winter lake", "reeds in ice"),
+    "citylight": ("env", "City embankment at night, bright street lights reflected in dark river water", "city lights"),
+    "foam": ("env", "Long strips of white foam floating on dark lake water", "white foam"),
+    "glowstick": ("thing", "Fishing float with a glowing green light stick on black night water, close-up", "glowing green light"),
+    "dew": ("env", "Large dew drops on green grass at the edge of a lake, close-up, soft light", "dew drops"),
+    "ash": ("env", "Lake shore after a forest fire, burnt black trees, grey ash floating on the water", "ash on the water"),
+    "smoke": ("env", "Thick grey smoke haze over a lake, dim red sun", "smoke haze"),
+    "bioglow": ("env", "Blue glowing sparks of light in black night water", "glowing water"),
+    "beaver": ("env", "Beaver dam of branches and mud across a small forest river", "beaver dam"),
+    "sponge": ("env", "Green freshwater sponge growing on a sunken branch, underwater close-up", "green sponge"),
+    "peat": ("env", "Forest peat lake with dark brown water like strong tea, mossy shore", "dark brown water"),
+    "dust": ("env", "Yellow dust haze over a wide lake, strong wind, dim sun", "dust haze"),
+    "claybait": ("thing", "Balls of grey fishing clay mixed with groundbait beside a bucket on a river bank, close-up", "clay balls"),
+    "front": ("env", "Place where a brown muddy river meets clear dark blue water, sharp line between the two colours, view from above", "line between muddy and clear water"),
+    "dam": ("env", "Concrete hydroelectric dam with powerful white water pouring from its gates", "dam"),
+    "undercut": ("env", "Undercut river bank with bare tree roots hanging into the water, underwater view", "hanging tree roots"),
+    "halocline": ("env", "Underwater view of a shimmering blurry boundary between two layers of water, clear above and hazy below", "shimmering boundary"),
+    "rustwater": ("env", "Rusty orange stream flowing into a clear river", "rusty orange water"),
+    "overhang": ("env", "Green tree branches hanging low over quiet river water, deep shade below them", "overhanging branches"),
+    "cliff": ("env", "High rocky cliff casting a shadow on a deep river", "rocky cliff"),
+    "oxbow": ("env", "Quiet narrow oxbow lake overgrown with water lilies, trees around", "oxbow lake"),
+    "propeller": ("thing", "Boat motor propeller spinning underwater in a cloud of bubbles, close-up", "propeller"),
+    "mirage": ("env", "Mirage over a wide reservoir, the far shore seems to float above the water", "mirage"),
+    "crust": ("thing", "Bread crust floating on the calm surface of a pond, close-up at water level", "bread crust"),
+    "foamballs": ("thing", "Small bright foam balls on a fishing hook, macro photo", "foam balls"),
+    "fruit": ("thing", "Pineapple slices, strawberries and plums beside round carp baits on a wooden table, close-up", "fruit"),
+    "baitboat": ("thing", "Small radio-controlled bait boat on the calm water of a lake", "bait boat"),
+    "pva": ("thing", "Small mesh bag filled with bait pellets tied next to a fishing hook, close-up", "mesh bait bag"),
+    "ants": ("thing", "Black ants crawling on the grass near a bucket of groundbait, macro photo", "ants"),
+    "shockleader": ("thing", "Thick fishing leader joined to a thin braided line with a neat knot, extreme close-up on dark wood", "thick leader and thin line"),
+    "hooklength": ("thing", "Small fishing hook tied to a thin transparent leader, coiled on dark wood, close-up", "hook on a thin leader"),
+    "flyline": ("thing", "Fly fishing reel with bright orange fly line on river stones, close-up", "orange fly line"),
+    "train": ("env", "Freight train crossing an iron bridge over a river, ripples on the water", "train"),
+    "ship": ("env", "Big river cargo ship making long waves that roll to the shore", "cargo ship"),
+    "foamfish": ("thing", "Yellow foam-rubber fish-shaped lure with a double hook, close-up", "foam lure"),
+    "baitcaster": ("thing", "Low-profile baitcasting reel on a fishing rod, extreme close-up of the metal spool", "baitcasting reel"),
+    "tenkara": ("thing", "Long thin fishing rod without a reel over a mountain stream", "long thin rod"),
+    "splitring": ("thing", "Extreme macro photo of a small steel split ring joining a hook to a lure", "steel split ring"),
+    "cat": ("thing", "Grey cat sitting on a lake shore and looking into a fisherman's bucket", "cat"),
+    "sunkenboat": ("env", "Old sunken wooden boat on a lake bottom, underwater view", "sunken boat"),
+    "kwok": ("thing", "Curved wooden stick hitting the river surface beside a boat, splash, close-up", "wooden stick and splash"),
+    "nettle": ("thing", "Fresh green nettle leaves growing at the edge of a river, close-up", "green leaves"),
+    "gulls": ("env", "White seagulls diving to the water, splashes on the surface of a wide lake", "seagulls"),
+    "flounder": ("thing", "Flounder lying flat on a sandy bottom, both eyes on the upper side of its body, underwater photo", "flat fish"),
+    "tuna": ("thing", "Bluefin tuna swimming fast in open blue water, side view of the whole fish", "tuna"),
+    "shark": ("thing", "Shark gliding in deep blue water, side view of the whole body", "shark"),
+    "snakehead": ("thing", "Snakehead fish with a long dark spotted body at the surface of a weedy pond, side view of the whole fish", "snakehead"),
+    "cows": ("env", "Cows standing in shallow river water at a village watering place, summer", "cows"),
+    "chair": ("thing", "Empty folding chair on a quiet lake shore beside a fishing rod", "folding chair"),
+    "powerplant": ("env", "Power plant chimneys beside a river, steam rising from warm water in cold air", "power plant"),
+    "limestone": ("env", "Clear river flowing past white limestone cliffs", "white limestone"),
+    "boot": ("thing", "Old wet boot hanging on a fishing hook above the water", "old boot"),
+    "branch": ("thing", "Huge wet tree branch hooked on a fishing line at the water surface", "wet branch"),
+    "picnic": ("thing", "Smoking barbecue grill and a loudspeaker on a lake shore", "barbecue"),
+    "lureintree": ("thing", "Fishing lure hanging tangled on a high tree branch above the water", "lure in a tree"),
+}
+# здесь рыба рядом выглядела бы нелепо или закрыла бы главное
+_NO_FISH = {"pressure", "cold", "chem", "front", "dam", "citylight", "train", "ship", "cows", "powerplant", "gulls", "mirage", "bridge", "magnet"}
+# вид над водой: рыбу рисуем в нижней половине кадра и только если о ней сам пост (названа в заголовке)
+_ABOVE = {"snow", "frost", "storm", "fog", "rain", "rainbow_oil", "flood", "wind", "eclipse", "calm", "cloud", "moon", "night", "dawn", "heat", "autumn", "spring", "reeds",
+          "bloom", "clay", "whirl", "rapids", "current", "angler", "water", "ice_top", "icejam", "spring_ice", "shuga", "reeds_ice", "foam", "dew", "ash", "smoke", "bioglow",
+          "beaver", "peat", "dust", "rustwater", "overhang", "cliff", "oxbow", "limestone", "ice_hole", "shade"}
+SCENE_OF = {}   # текст поста -> тема из столбца scene (заполняет load_plan); она важнее автоматического определения
+_TOPICS = [(k, kind, re.compile(rx, re.I), lead, word) for k, kind, rx, lead, word in TOPICS]
+_BY_KEY = {**{t[0]: (t[0], t[1], t[3], t[4]) for t in TOPICS}, **{k: (k,) + v for k, v in TOPICS_EXTRA.items()}}
+_WEAK = {"angler", "cold", "chem", "fishany", "water", "lure", "strike", "feed", "light", "current", "ears"}   # общие слова: уступают конкретным
+_WEAK_BODY = {"aroma", "salt", "oil", "sweet", "protein", "boat", "knife", "mud", "groundbait", "autumn", "spring", "night", "heat", "wind", "rain", "clothes", "tea", "box"}
+_ICE_BODY = re.compile(r"під (?:\w+ )?(?:льодом|кригою)|під лід|з льоду\b|на льоду\b|\bлунк\w*|льодостав\w*", re.I)
+_ICE_OUT = re.compile(r"на кілометри під льодом|після танення льоду|(?:^|\W)як по льоду", re.I)
+
+def headline(text):
+    """Первое предложение поста: в нём названа тема."""
+    t = (text or "").strip(); m = re.match(r"(.{12,}?[.!?:])(?:\s|$)", t, re.S)
+    return (m.group(1) if m else t)[:170]
+
+def main_scene(text):
+    """(ключ, вид, первая фраза, что должно быть видно, тема из заголовка?) — главное в посте; None, если ничего не нашлось."""
+    text = text or ""; h = headline(text)
+    if SCENE_OF.get(text) in _BY_KEY: return _BY_KEY[SCENE_OF[text]] + (True,)
+    def pick(s, by_count):
+        best = None
+        for i, (k, kind, rx, lead, word) in enumerate(_TOPICS):
+            ms = list(rx.finditer(s))
+            if not ms: continue
+            weak = k in _WEAK or (by_count and k in _WEAK_BODY); last = k in ("fishany", "water", "angler")
+            score = (last, weak, -len(ms) if by_count else 0, ms[0].start(), i)
+            if best is None or score < best[0]: best = (score, (k, kind, lead, word))
+        return best
+    a = pick(h, False)
+    if a and not a[0][0]: res, inhead = a, True                 # в заголовке есть конкретная тема
+    else:
+        b = pick(text, True)
+        res, inhead = (b, False) if b else (a, True)
+    if not res: return None
+    r = res[1]
+    if r[0] not in ("ice", "ice_hole") and _ICE_BODY.search(text) and not _ICE_OUT.search(text) and r[1] != "thing":
+        t = next(x for x in _TOPICS if x[0] == "ice"); r = (t[0], t[1], t[3], t[4])   # дело происходит подо льдом — без льда картинка неверна
+    return r + (inhead,)
+
+def fish_for(text):
+    """Рыба для картинки: первая названная в посте; если вид не назван — щука для постов о хищниках, иначе плотва (реальный вид вместо выдуманного)."""
+    sp = find_terms(SPECIES, text, 1)
+    if sp: return sp, True
+    return ([("щука", "northern pike")] if re.search(r"\bхижак|\bхижа\b|\bхижі", text or "", re.I) else [("плотва", "roach")]), False
+
+def compose(text, scene, rubric="", base=None):
+    """Промпт для любого поста: 1) главное поста, 2) рыба с проверенными приметами (если она нужна), 3) сцена «сценариста», 4) напоминание о главном."""
+    ms = main_scene(text); sp, named = fish_for(text); en = sp[0][1]
+    if not ms:
+        if named: return enforce_species(scene or f"in clear freshwater, underwater photo, {STYLE}", sp)
+        return scene or rubric_prompt(rubric)
+    key, kind, lead, word, _ = ms
+    short = DRAW_NAME.get(en, en).split(",")[0]; lat = LATIN.get(en); look = LOOK.get(en)
+    one = f" The {short} has {look[0]}." if look else ""
+    tail = f" Most important: {word} clearly visible in the picture."
+    head = find_terms(SPECIES, headline(text), 1)
+    if kind == "thing":
+        rest = scrub_fish(scene or "")
+        m = head and re.search(NLB + "(?:" + next(rx for _, e, rx in SPECIES if e == head[0][1]) + ")", headline(text), re.I)
+        rx = next((x[2] for x in TOPICS if x[0] == key), None); t = rx and re.search(rx, headline(text), re.I)
+        if m and t and m.start() < t.start(): out = lead + ". " + enforce_species("", head)       # «Короп і кукурудза…»: рыба названа раньше предмета
+        else: out = lead + "."
+    elif kind == "env":
+        fish = named and key not in _NO_FISH and (key not in _ABOVE or bool(head))
+        rest = scrub_fish(scene or "", en if fish else None, short); out = lead + "."
+        if key in _NO_FISH: base = None
+        if fish or base:
+            if key in _ABOVE: out = lead + ", in the upper half of the picture. In the lower half, under the water:"
+            if not base: out += " " + enforce_species("", sp)
+    else:
+        rest = scrub_fish(scene or "", en, short)
+        out = lead.replace("{fish}", short + (f" ({lat})" if lat else "")) + "."
+        if "{fish}" in lead: out += ("" if key == "school" else f" Only one fish in the picture, realistic natural proportions.") + one
+    if base: out += " " + base
+    return out + (f" Scene: {rest}." if rest and not base else "") + tail
+
+def scrub_fish(p, en=None, short=None):
+    """Убирает из сцены названия всех рыб, кроме en, и «стаи рыб»."""
+    if not p: return ""
+    scene = re.sub(re.escape(en), short, p, flags=re.I) if en and short and short != en else p
+    en = en or ""
+    others = {e for _, e, _ in SPECIES if e != en and not (en and (e.lower() in en.lower() or en.lower() in e.lower()))}
     others |= {w for w in OTHER_FISH if w not in en.lower()}
     ADJ = r"(?:(?:small|large|big|huge|young|little|european|northern|common|striped|silver|golden)\s+){0,2}"
     for w in sorted(others, key=len, reverse=True):
@@ -194,6 +473,18 @@ def enforce_species(p, species):
     scene = re.sub(r"\b(?:with\s+|and\s+)?(?:other|small|tiny|baitfish|little)\s+fish(?:es)?(?:\s+(?:nearby|around|in the distance|in the background))?\b", " ", scene, flags=re.I)
     scene = re.sub(r"\s+([,.])", r"\1", re.sub(r"\s{2,}", " ", scene)).strip(" ,.")
     scene = re.sub(r"(?:,\s*){2,}", ", ", scene)
+    return scene
+
+def enforce_species(p, species):
+    """На картинке ровно одна рыба — первая из поста. Её название, латинское название и проверенные приметы ставятся В НАЧАЛО промпта
+    (рисующая модель сильнее слушает начало), а названия других рыб и «стаи рыб» из сцены вычищаются, чтобы не получался гибрид."""
+    if not species: return p
+    en = species[0][1]; look = LOOK.get(en); lat = LATIN.get(en)
+    dn = DRAW_NAME.get(en, en); short = dn.split(",")[0]
+    lead = f"A single {short}" + (f" ({lat})" if lat else "") + (dn[len(short):] if dn != short else "") + ("" if en in NO_GENERIC else ", realistic natural proportions and normal-sized fins") + ", the only fish in the picture, side view of the whole fish."
+    if look: lead += f" The {short} has {look[0]}."
+    if p.startswith(lead): return p
+    scene = scrub_fish(p, en, short)
     return lead + (" Scene: " + scene + "." if scene else "")
 
 # ───────────────────────── утилиты ─────────────────────────
@@ -322,6 +613,8 @@ def llm_prompt(text):
     sp, tk = find_terms(SPECIES, text, 1), find_terms(TACKLE, text, 2)   # на картинке одна рыба: первая названная в посте
     hints = [f"{u} = {e}" + (f" ({LOOK[e][0]})" if e in LOOK else "") for u, e in (sp + tk)][:3]
     user = f"Fact: {text}" + (f"\nHints (use these exact English names): {'; '.join(hints)}" if hints else "")
+    ms = main_scene(text)
+    if ms: user += f"\nMain visual (describe exactly this, start with it): {ms[2].replace('{fish}', fish_for(text)[0][0][1])}"
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}] + FEWSHOT + [{"role": "user", "content": user}]
     errs = []
     for m in text_models():
@@ -330,7 +623,6 @@ def llm_prompt(text):
             p = clean_prompt(_llm_text(res))
             bad = reject_reason(p, text)
             if bad: errs.append(f"{m}: {bad}"); continue
-            p = enforce_species(p, sp)
             if "photo" not in p.lower(): p = p.rstrip(". ") + ", " + STYLE
             return p[:1500], m
         except Exception as e:
@@ -356,14 +648,6 @@ def catfish_prompt(text):
     if len(sp) == 1 and sp[0][1] == "wels catfish":
         return CATFISH_PROMPTS[zlib.crc32(text.encode("utf-8")) % len(CATFISH_PROMPTS)]
     return None
-
-def template_prompt(text, rubric):
-    """Запасной промпт без модели: из найденных в тексте рыбы/снасти, иначе по рубрике. Возвращает (prompt, вид)."""
-    sp, tk = find_terms(SPECIES, text, 1), find_terms(TACKLE, text, 1)
-    if sp:
-        return enforce_species(f"in clear freshwater, underwater photo, {STYLE}", sp), "template"
-    if tk: return f"a {tk[0][1]} on a wooden pier beside calm water, close-up, {STYLE}", "template"
-    return rubric_prompt(rubric), "rubric"
 
 def rubric_prompt(rubric):
     for key, scene in RUBRIC_PROMPTS.items():
@@ -402,19 +686,26 @@ def gen_image(prompt):
 
 def make_visual(text, rubric):
     """(фото|None, использованный промпт, источник промпта, список проблем)"""
-    problems = []
-    p = catfish_prompt(text)
-    if p: src = "catfish"
+    problems = []; ms = main_scene(text)
+    cat = catfish_prompt(text)
+    if cat and ms:                                             # сом: проверенный промпт + главное поста первой фразой
+        if ms[0] in ("strike", "sleep", "fishany"): pass       # засада на дне уже и есть главное
+        elif ms[1] in ("env", "part"): cat = compose(text, "", rubric, base=cat)
+        else: cat = None                                       # пост о снасти, прыжке, икре — обычный путь
+    if cat: p, src = cat, "catfish"
     else:
-        p, info = llm_prompt(text)
-        if p: src = "llm:" + info
+        raw, info = llm_prompt(text)
+        if raw: src = "llm:" + info
         else:
-            problems.append("промпт-модель: " + info); p, kind = template_prompt(text, rubric); src = kind
+            problems.append("промпт-модель: " + info); src = "template" if ms or find_terms(SPECIES, text, 1) else "rubric"
+        p = compose(text, raw or "", rubric)
+    if "photo" not in p.lower(): p = p.rstrip(". ") + ", " + STYLE
+    p = p[:1900]
     try: return gen_image(p), p, src, problems
     except Exception as e: problems.append(f"фото-модель: {e}")
     if src.startswith("llm:"):
-        p2, kind = template_prompt(text, rubric)
-        try: return gen_image(p2), p2, kind + "(after-fail)", problems
+        p2 = compose(text, "", rubric)
+        try: return gen_image(p2), p2, "template(after-fail)", problems
         except Exception as e: problems.append(f"фото-модель (запасной промпт): {e}")
     return None, p, src, problems
 
@@ -422,7 +713,9 @@ def make_visual(text, rubric):
 def load_plan(path):
     with open(path, encoding="utf-8-sig", newline="") as f:
         r = csv.reader(f); next(r)
-        return [dict(n=int(x[0]), date=x[1], time=x[2], rubric=x[3], text=x[4]) for x in r if x]
+        plan = [dict(n=int(x[0]), date=x[1], time=x[2], rubric=x[3], text=x[4], scene=x[5].strip() if len(x) > 5 else "") for x in r if x]
+    SCENE_OF.clear(); SCENE_OF.update({x["text"]: x["scene"] for x in plan if x["scene"]})
+    return plan
 
 def load_state(path):
     p = Path(path)
