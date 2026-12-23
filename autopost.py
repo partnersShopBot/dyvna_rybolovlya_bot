@@ -692,6 +692,91 @@ def send_post(chat, text, img, rich=None):
     send("sendMessage", "text", {"disable_web_page_preview": True})
     return False
 
+# ───────────── викторина по воскресеньям ─────────────
+# Вопросы лежат в quiz_uk.csv рядом с этим файлом; нет файла — нет викторин, по воскресеньям выходят обычные посты.
+# post — номер поста с этим фактом: вопрос выходит только после него и только в подходящий сезон.
+QUIZ_FILE = "quiz_uk.csv"
+QUIZ_WEEKDAY = 6                    # 6 — воскресенье (0 — понедельник)
+QUIZ_WAIT_HOUR = 19                 # до 19:00 при сбое картинки ждём следующего запуска, после — выходит обычный пост
+
+def load_quiz(path):
+    """Список вопросов; строки с ошибками пропускаются, чтобы одна опечатка не останавливала бота."""
+    p = Path(path)
+    if not p.exists(): return []
+    out = []
+    with open(p, encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            try:
+                q = {"id": int(r["id"]), "post": int(r["post"]), "image": r["image"].strip(), "question": r["question"].strip(),
+                     "options": [r[k].strip() for k in "abcd"], "correct": int(r["correct"]) - 1, "explanation": r["explanation"].strip()}
+                if not (0 < len(q["question"]) <= 295 and all(0 < len(o) <= 100 for o in q["options"]) and len(set(q["options"])) == 4
+                        and 0 <= q["correct"] <= 3 and len(q["explanation"]) <= 200): raise ValueError("длина текста или варианты ответа не подходят")
+                out.append(q)
+            except Exception as e: say(f"вопрос пропущен ({(r.get('id') or '?')}): {e}")
+    return out
+
+def pick_quiz(quiz, plan, st, day):
+    """Вопрос на этот день: ещё не выходил, пост с ответом уже был. Сначала — про пост этой недели, если такой вопрос есть, иначе самый давний.
+    Не по сезону — только если других нет. None — нечего спрашивать."""
+    if day.weekday() != QUIZ_WEEKDAY: return None
+    out_now = ({r["n"] for r in plan[:st.get("next_index", 0)]} - set(st.get("held", []))) | set(st.get("used", []))
+    done = set(st.get("quiz_used", []))
+    ready = [q for q in quiz if q["id"] not in done and q["post"] in out_now]
+    good = [q for q in ready if in_season(q["post"], day)] or ready
+    week = {e.get("n") for e in st.get("log", [])[-6:]}                 # шесть постов после прошлой викторины
+    return next((q for q in good if q["post"] in week), None) or (good[0] if good else None)
+
+def quiz_prompt(q):
+    """Промпт картинки: столбец image — тема («weeds»), рыба («щука») или тема с рыбой («scales:короп»)."""
+    key, _, fish = q["image"].partition(":")
+    sp = find_terms(SPECIES, fish or q["question"], 1)
+    if key not in _BY_KEY:                                             # просто рыба
+        sp = find_terms(SPECIES, key, 1) or [("плотва", "roach")]
+        if sp[0][1] == "wels catfish": return CATFISH_PROMPTS[q["id"] % len(CATFISH_PROMPTS)]
+        return enforce_species("in clear freshwater near the bottom, soft daylight, water plants in the background", sp) + f" Underwater photo, {STYLE}"
+    _, kind, lead, word = _BY_KEY[key]
+    if kind in ("part", "act"):
+        en = (sp or [("плотва", "roach")])[0][1]; short = DRAW_NAME.get(en, en).split(",")[0]; lat = LATIN.get(en)
+        p = lead.replace("{fish}", short + (f" ({lat})" if lat else "")) + "."
+        if "{fish}" in lead: p += ("" if key == "school" else " Only one fish in the picture, realistic natural proportions.") + (f" The {short} has {LOOK[en][0]}." if en in LOOK else "")
+    else:
+        p = lead + "."
+        if kind == "env" and sp and key not in _NO_FISH and key not in _ABOVE: p += " " + enforce_species("", sp)
+    return p + f" Most important: {word} clearly visible in the picture. {STYLE}"
+
+def quiz_image(q):
+    """(картинка|None, промпт, проблемы). Без картинки викторина не выходит, поэтому попыток две."""
+    p = quiz_prompt(q)[:1900]; problems = []
+    for _ in range(2):
+        try: return gen_image(p), p, problems
+        except Exception as e: problems.append(f"фото-модель: {e}")
+    return None, p, problems
+
+def quiz_tags(q, plan):
+    row = next((r for r in plan if r["n"] == q["post"]), None)
+    return "#вікторина" + (" " + post_tags(row["text"], row["rubric"]) if row else "")
+
+def send_quiz(chat, q, img, tags):
+    """Викторина с картинкой. Возвращает (вышла ли, замечания). Если Telegram не принял картинку внутри викторины — фото и викторина идут двумя сообщениями."""
+    notes = []
+    base = {"chat_id": chat, "question": "🧠 " + q["question"], "options": json.dumps([{"text": o} for o in q["options"]], ensure_ascii=False),
+            "type": "quiz", "correct_option_ids": json.dumps([q["correct"]]), "explanation": q["explanation"]}
+    photo = {"photo": ("quiz.jpg", img, "image/jpeg")}
+    try:
+        tg("sendPoll", {**base, "description": tags, "media": json.dumps({"type": "photo", "media": "attach://photo"})}, photo, tries=3)
+        return True, notes
+    except ApiError as e:
+        if e.status != 400: raise
+        notes.append(f"викторина с картинкой внутри отклонена: {e}")
+    msg = tg("sendPhoto", {"chat_id": chat, "caption": "🧠 Вікторина\n\n" + tags}, photo, tries=3)
+    old = {k: v for k, v in base.items() if k != "correct_option_ids"}; old["correct_option_id"] = str(q["correct"])      # старое имя поля
+    for fields in (base, old):
+        try: tg("sendPoll", fields, tries=3); return True, notes
+        except ApiError as e: notes.append(f"викторина отдельным сообщением: {e}")
+    try: tg("deleteMessage", {"chat_id": chat, "message_id": msg.get("message_id")}, tries=2)                              # картинка без вопроса в канале не нужна
+    except Exception as e: notes.append(f"картинка без вопроса осталась в канале: {e}")
+    return False, notes
+
 # ───────────────────────── Cloudflare Workers AI ─────────────────────────
 def cf_run(model, payload, tries=3):
     acc, tok = env("CF_ACCOUNT_ID"), env("CF_API_TOKEN")
@@ -864,6 +949,28 @@ def slot_for(now, posted, force=False):
     return f"{d}-pm", "ok"
 
 # ───────────────────────── команды ─────────────────────────
+def post_quiz(a, plan, st, slot, now, q):
+    """Воскресная викторина. 0 — день закрыт (вышла или ждём следующего запуска), None — пусть выходит обычный пост."""
+    chat = env("CHANNEL_ID")
+    if not chat: raise ApiError(0, "не задан CHANNEL_ID")
+    say(f"воскресенье: викторина №{q['id']} по посту №{q['post']}")
+    img, prompt, problems = quiz_image(q); say("промпт викторины:", prompt)
+    for p in problems: say("  проблема:", p)
+    if not img:
+        if not a.force and now.hour < QUIZ_WAIT_HOUR:
+            say("Картинки для викторины нет, а без неё она не выходит. Попробую при следующем запуске."); return 0
+        alert(f"⚠️ Викторина №{q['id']} отложена на следующее воскресенье: картинка не получилась. Сегодня выходит обычный пост.\n" + "\n".join(problems)[:3000]); return None
+    ok, notes = send_quiz(chat, q, img, quiz_tags(q, plan))
+    for n in notes: say("  замечание:", n)
+    if not ok:
+        alert(f"⚠️ Telegram не принял викторину №{q['id']}. Сегодня выходит обычный пост, а эта викторина больше не предлагается.\n" + "\n".join(notes)[:3000])
+        st.setdefault("quiz_used", []).append(q["id"]); return None
+    st.setdefault("quiz_used", []).append(q["id"]); st["posted_slots"].append(slot)
+    st["log"].append({"quiz": q["id"], "n": q["post"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "photo": True, "prompt_src": "quiz", "prompt": prompt})
+    save_state(a.state, st); say(f"✅ викторина №{q['id']} опубликована")
+    if notes: alert(f"⚠️ Викторина №{q['id']} вышла, но картинка ушла отдельным сообщением.\n" + "\n".join(notes)[:3000])
+    return 0
+
 def cmd_post(a):
     plan = load_plan(a.plan); st = load_state(a.state); now = kyiv_now()
     slot, status = slot_for(now, posted_dates(st), a.force)
@@ -872,6 +979,13 @@ def cmd_post(a):
     if not a.force:
         if status == "outside": say(f"Сейчас вне окна публикации ({WINDOW[0]}:00–{WINDOW[1]}:00 по Киеву). Ничего не делаю."); return 0
         if status == "done": say(f"Пост за {slot[:10]} уже опубликован. Ничего не делаю."); return 0
+    quiz = pick_quiz(load_quiz(a.quiz), plan, st, dt.date.fromisoformat(slot[:10]))
+    if quiz and a.dry_run:
+        say(f"[dry-run] викторина №{quiz['id']} (по посту №{quiz['post']})\n{quiz['question']}\n" + "\n".join(("✔ " if i == quiz["correct"] else "  ") + o for i, o in enumerate(quiz["options"]))
+            + f"\n{quiz['explanation']}\n{quiz_tags(quiz, plan)}\nпромпт: {quiz_prompt(quiz)}"); return 0
+    if quiz:
+        done = post_quiz(a, plan, st, slot, now, quiz)
+        if done is not None: return done
     if row is None:
         alert("🏁 План постов закончился — публиковать больше нечего."); return 0
     if a.dry_run:
@@ -900,6 +1014,8 @@ def cmd_test(a):
     if cost: count = max(1, min(a.count, 6000 // cost))           # тест тратит не больше ~6 000 из 10 000 бесплатных нейронов в сутки
     if count < a.count:
         tg("sendMessage", {"chat_id": admin, "text": f"ℹ️ Одна картинка ≈ {cost} нейронов, а бесплатный лимит Cloudflare — 10 000 в сутки. Присылаю пробных постов: {count} вместо {a.count}, чтобы не выбить лимит."})
+    done = set(st.get("quiz_used", [])); quiz = [q for q in load_quiz(a.quiz) if q["id"] not in done]
+    if quiz and count > 1: count -= 1                               # одна из картинок — для викторины
     window = plan[st["next_index"]: st["next_index"] + 400]
     n_fish = count if count <= 2 else 3
     picked, species = [], set()
@@ -921,6 +1037,11 @@ def cmd_test(a):
         else: tg("sendMessage", {"chat_id": admin, "text": cap[:4000] + ("" if img else "\n\n❌ фото не получилось")})
         info = f"промпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else "")
         tg("sendMessage", {"chat_id": admin, "text": info[:4000]})
+    if quiz:                                                        # ближайшая воскресная викторина — посмотреть, как она выглядит
+        q = quiz[0]; img, prompt, problems = quiz_image(q)
+        if img: sent, notes = send_quiz(admin, q, img, quiz_tags(q, plan)); problems += notes
+        else: sent = False
+        tg("sendMessage", {"chat_id": admin, "text": (f"{'🧪 ТЕСТ · викторина' if sent else '❌ Викторина не отправилась:'} №{q['id']}\nпромпт:\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else ""))[:4000]})
     tg("sendMessage", {"chat_id": admin, "text": f"🧪 Тест окончен: фото получилось {ok} из {len(picked)}. Состояние плана не менялось."})
     say(f"тест: фото {ok}/{len(picked)}"); return 0 if ok else 1
 
@@ -946,6 +1067,7 @@ def cmd_check(a):
     if env("CF_ACCOUNT_ID") and env("CF_API_TOKEN"):
         p, info = llm_prompt("Сом годинами стоїть у засідці біля колоди в глибокій ямі.")
         line(bool(p), "Cloudflare: модель-«сценарист» " + (f"работает ({info})" if p else f"не ответила: {info}"))
+    n = len(load_quiz(a.quiz)); say(f"✅ викторины по воскресеньям: вопросов {n}" if n else "ℹ️ викторин нет: файл quiz_uk.csv не найден, по воскресеньям выходят обычные посты")
     say("\nИтог: " + ("всё в порядке 🎉" if not bad else f"проблем: {bad} — см. строки с ❌")); return 1 if bad else 0
 
 def cmd_whoami(a):
@@ -962,7 +1084,7 @@ def cmd_whoami(a):
 def main():
     load_env_file()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--plan", default=str(HERE / "plan_uk.csv")); ap.add_argument("--state", default=str(HERE / "state.json"))
+    ap.add_argument("--plan", default=str(HERE / "plan_uk.csv")); ap.add_argument("--state", default=str(HERE / "state.json")); ap.add_argument("--quiz", default=str(HERE / QUIZ_FILE))
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("post"); p.add_argument("--force", action="store_true"); p.add_argument("--dry-run", action="store_true")
     t = sub.add_parser("test"); t.add_argument("--count", type=int, default=5)
