@@ -564,6 +564,48 @@ def alert(msg):
     try: tg("sendMessage", {"chat_id": chat, "text": mask(msg)[:4000]}, tries=2)
     except Exception as e: say("не удалось отправить алерт:", mask(e))
 
+# ───────────── хештеги: 1–2 в конце поста ─────────────
+# Первый — по проверенной теме поста (столбец scene), второй — рыба, если она названа в заголовке. Пишутся всегда одинаково, чтобы по тегу собирались все посты.
+_TAG_SCENES = {
+    "зима": "ice ice_hole ice_top auger icerod icetent tipup balancer tungstenjig reeds_ice shuga snow frost",
+    "погода": "storm fog rain wind cloud moon eclipse pressure heat dew mirage dust smoke",
+    "приманки": "wobbler softlure spoon topwater spinnerbait lure foamfish",
+    "насадка": "bloodworm maggot worm corn boilie dough foamballs crust livebait pva",
+    "прикормка": "groundbait grain salt spice oil sweet dye protein aroma claybait fruit baitboat",
+    "снасті": "leader fluoro knot line braid hook sinker rig float drag reel baitcaster guides rod bite_alarm splitring shockleader hooklength",
+    "спорядження": "clothes lamp glowstick tent net glasses camera box tea soup knife",
+    "ехолот": "sonar",
+    "човен": "boat propeller battery",
+    "фідер": "feederbasket",
+    "нахлист": "fly flyline tenkara",
+    "риба": "magnet flounder tuna shark snakehead",
+    "хижак": "frog kwok gulls",
+}
+_SCENE_TAG = {k: tag for tag, ks in _TAG_SCENES.items() for k in ks.split()}
+# только рыбы, о которых в плане много постов: тег с одним постом бесполезен
+_FISH_TAG = {"сом": "сом", "щука": "щука", "окунь": "окунь", "короп": "короп", "судак": "судак", "лящ": "лящ", "плотва": "плотва", "карась": "карась", "форель": "форель",
+             "райдужна форель": "форель", "струмкова форель": "форель", "лосось": "лосось", "налим": "минь", "лин": "лин", "жерех": "жерех", "голавль": "головень",
+             "вугор": "вугор", "товстолоб": "товстолобик", "сазан": "сазан", "білий амур": "амур"}
+_PREDATORS = {"сом", "щука", "окунь", "судак", "жерех", "минь"}
+# рыба в заголовке названа не как тема: семейство карповых, «форелевый пелетс», «не лише окуня», солнечный окунь и т. п.
+_FISH_PASSING = re.compile(r"коропових|коропові риби|коропоподібн\w*|форелев\w+|не лише окуня|сонячний окунь|місцевого окуня|ні лящ|рекордного сома", re.I)
+_TAG_BY_RUBRIC = (("гумор", "гумор"), ("Лайфхаки", "лайфхаки"))
+
+def post_tags(text, rubric=""):
+    """Строка хештегов для поста, например «#хижак #щука»."""
+    h = _FISH_PASSING.sub(" ", headline(text)); sp = find_terms(SPECIES, h, 1); fish = _FISH_TAG.get(sp[0][0]) if sp else None
+    for part, tag in _TAG_BY_RUBRIC:
+        if part in (rubric or ""): return "#" + tag
+    ms = main_scene(text); key, kind = (ms[0], ms[1]) if ms else ("", "env")
+    first = _SCENE_TAG.get(key)
+    if first in (None, "снасті", "прикормка") and re.search(r"\bфідер(?!гам)|\bфлет-", h, re.I): first = "фідер"
+    if key != "clothes" and re.search(r"нахлист", h, re.I): first = "нахлист"
+    if key == "mollusc" and re.search(r"екстракт", h, re.I): first = "прикормка"
+    if not first:
+        if kind in ("part", "act"): first = "хижак" if fish in _PREDATORS or key == "strike" or re.search(r"хижак", h, re.I) else "риба"
+        else: first = "водойма"
+    return "#" + first + (f" #{fish}" if fish else "")
+
 def send_post(chat, text, img):
     """Возвращает True, если вышло с фото; False — если пришлось текстом."""
     if img:
@@ -769,7 +811,8 @@ def cmd_post(a):
     img, prompt, src, problems = make_visual(row["text"], row["rubric"])
     say(f"промпт ({src}): {prompt}")
     for p in problems: say("  проблема:", p)
-    with_photo = send_post(chat, row["text"], img)          # если упадёт — исключение, состояние не меняется
+    tags = post_tags(row["text"], row["rubric"]); say("хештеги:", tags)
+    with_photo = send_post(chat, row["text"] + "\n\n" + tags, img)          # если упадёт — исключение, состояние не меняется
     st["next_index"] += 1
     st["posted_slots"].append(slot)
     st["log"].append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
@@ -803,7 +846,7 @@ def cmd_test(a):
     for row in picked:
         img, prompt, src, problems = make_visual(row["text"], row["rubric"])
         if img: ok += 1
-        cap = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n{row['text']}"
+        cap = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n{row['text']}\n\n{post_tags(row['text'], row['rubric'])}"
         if img and len(cap) <= 1024: tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", img, "image/jpeg")}, tries=3)
         else: tg("sendMessage", {"chat_id": admin, "text": cap[:4000] + ("" if img else "\n\n❌ фото не получилось")})
         info = f"промпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else "")
