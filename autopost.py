@@ -88,7 +88,7 @@ LOOK = {  # внешность рыбы для рисующей модели: 4�
     "perch": ("a greenish-gold body with five to eight wide dark vertical bars, a white belly, a tall spiny front dorsal fin and a soft rear dorsal fin, and orange-red pelvic and anal fins", r"bars"),
     "zander": ("a long slim grey-green body with faint dark vertical bands, a white belly, large glassy eyes, a pointed head with two fang-like front teeth, two dorsal fins with rows of black spots, and pale pelvic and anal fins", r"glassy|fang"),
     "common carp": ("a large thick golden-olive body with big scales, thick lips with two pairs of barbels, one long dorsal fin, and yellowish-orange lower fins", r"barbel"),
-    "bream": ("a tall flat silvery-bronze body with a high back, a small mouth pointing slightly down, a long anal fin, a forked tail and grey fins", r"high back|bronze"),
+    "bream": ("a deep flat body about two and a half times as long as it is deep, a humped back rising behind a small head, a small dark eye, a short blunt snout with a small downturned mouth, a dark olive-brown back and dull golden-bronze sides with small neat scales, one short pointed triangular dorsal fin just behind the middle of the back, a very long anal fin, a deeply forked tail and dark grey-brown fins", r"humped back|bronze"),
     "roach": ("a silvery body with a bluish back and a white belly, a red eye, red-orange fins, and a dorsal fin above the pelvic fins", r"red eye"),
     "crucian carp": ("a deep oval golden-bronze body with a greenish back and regular large scales, a small head with a small eye and a small mouth with thin lips, one long low dorsal fin that runs along most of the back, dull reddish fins and a slightly notched tail", r"long low dorsal"),
     "trout": ("a slim streamlined body with many small dark spots, a pale belly, a small adipose fin near the tail and a nearly square tail", r"adipose"),
@@ -135,6 +135,8 @@ LATIN = {  # научные названия: помогают рисующей 
 }
 DRAW_NAME = {  # как называть рыбу в промпте, если английское название сбивает рисующую модель
     "crucian carp": "crucian",   # «carp» тянет к коропу
+    "bream": "freshwater bronze bream", "white bream": "freshwater silver bream", "blue bream": "freshwater blue bream",   # просто «bream» — это и морской лещ (дорада)
+    "roach": "roach fish", "asp": "asp fish", "ide": "ide fish",   # иначе это ещё и таракан, змея и просто непонятное слово
 }
 NO_GENERIC = {"tench"}          # для этих видов не добавлять общую фразу про пропорции: приметы идут сразу за названием
 # слова, которые в сцене означают ДРУГУЮ рыбу: если на картинке должна быть одна рыба, они вычищаются
@@ -297,7 +299,7 @@ TOPICS = (
     ("bladder", "part", r"\bплавальн\w+ міхур\w*|\bміхур\w*", "Side view of a whole {fish} hanging motionless in midwater", "fish hanging in midwater"),
     ("spawn", "act", r"\bнерест\w*|\bікр(?:а|и|у|ою|инк\w*|инок)\b|\bікрян\w*|\bмолок(?:и|а)\b(?= )", "Clusters of small round translucent fish eggs stuck to green water plants in shallow water, close-up underwater photo", "fish eggs"),
     ("fry", "act", r"\bмал(?:ьок|ьк\w*|еч\w*)\b", "Shoal of tiny fish fry in sunlit shallow water, underwater photo", "tiny fish fry"),
-    ("school", "act", r"\bзгра(?:я|ї|ю|єю|йн\w+|ями|ях)\b|\bкотел\b|\bкот(?:ла|лу|ли|лом)\b", "Tight school of many {fish} turning together underwater", "school of fish"),
+    ("school", "act", r"\bзгра(?:я|ї|ю|єю|йн\w+|ями|ях)\b|\bкотел\b|\bкот(?:ла|лу|ли|лом)\b", "Several {fish} swimming side by side in green river water, side view, the nearest fish whole and large in the frame, more of the school behind them", "the nearest fish and its school"),
     ("sleep", "act", r"\bсон\b|\bспить\b|\bсплять\b|\bсну\b|\bанабіоз\w*|\bсплячк\w*|\bзаціпен\w*|\bметаболізм\w*|\bзимівл\w*|\bзимувал\w*", "Side view of a whole {fish} resting motionless at the bottom in dim cold water", "resting fish"),
     ("jump", "act", r"\bстриб(?:ає|ати|ають|ок риб\w*|ки риб\w*|нув\w*)\b|\bсвічк\w*|\bвистриб\w*", "A {fish} jumping out of the water with a big splash", "jump and splash"),
     ("fight", "act", r"\bвиважув\w*|\bвиваж\w*|\bсход(?:и|у|ів)\b|\bопір риби|\bтрофе\w*|\bривок\w*|\bривк\w*", "A hooked {fish} fighting at the water surface, splashes, tight fishing line", "splashes and tight line"),
@@ -459,7 +461,7 @@ def compose(text, scene, rubric="", base=None):
 def scrub_fish(p, en=None, short=None):
     """Убирает из сцены названия всех рыб, кроме en, и «стаи рыб»."""
     if not p: return ""
-    scene = re.sub(re.escape(en), short, p, flags=re.I) if en and short and short != en else p
+    scene = re.sub(r"\b(?:freshwater\s+)?" + re.escape(en) + r"(?:\s+fish)?\b", short, p, flags=re.I) if en and short and short != en else p
     en = en or ""
     others = {e for _, e, _ in SPECIES if e != en and not (en and (e.lower() in en.lower() or en.lower() in e.lower()))}
     others |= {w for w in OTHER_FISH if w not in en.lower()}
