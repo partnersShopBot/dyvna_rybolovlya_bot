@@ -1,5 +1,5 @@
 {
- "next_index": 11,
+ "next_index": 12,
  "posted_slots": [
   "2026-12-13-am",
   "2026-12-14-pm",
@@ -11,7 +11,8 @@
   "2026-12-20-pm",
   "2026-12-21-pm",
   "2026-12-22-pm",
-  "2026-12-23-pm"
+  "2026-12-23-pm",
+  "2026-12-24-pm"
  ],
  "log": [
   {
@@ -101,6 +102,16 @@
    "photo": true,
    "prompt_src": "llm:@cf/meta/llama-3.1-8b-instruct-fp8-fast",
    "prompt": "A single crucian (Carassius carassius), realistic natural proportions and normal-sized fins, the only fish in the picture, side view of the whole fish. The crucian has a deep oval golden-bronze body with a greenish back and regular large scales, a small head with a small eye and a small mouth with thin lips, one long low dorsal fin that runs along most of the back, dull reddish fins and a slightly notched tail. Scene: A calm, overcast winter lake with low-hanging clouds, a thin layer of ice covering the surface, a crucian swimming in the clear water just below the ice, sunlight filtering through the clouds, photorealistic photo, natural light, sharp focus, high detail"
+  },
+  {
+   "n": 12,
+   "slot": "2026-12-24-pm",
+   "at": "2026-12-24T15:05:44+00:00",
+   "photo": true,
+   "prompt_src": "llm:@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+   "prompt": "Tight school of many bream (Abramis brama) turning together underwater. The bream has a tall flat silvery-bronze body with a high back, a small mouth pointing slightly down, a long anal fin, a forked tail and grey fins. Scene: A tight school of many bream turning together underwater, their silvery-bronze bodies glistening in the sunlight, water is slightly murky, a few strands of monofilament fishing line visible among the fish, photorealistic photo, natural light, sharp focus, high detail. Most important: school of fish clearly visible in the picture."
   }
- ]
+ ],
+ "held": [],
+ "used": []
 }
