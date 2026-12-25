@@ -13,7 +13,7 @@
   whoami                         показать id чатов, которые писали боту
 """
 from __future__ import annotations
-import argparse, base64, csv, datetime as dt, html, json, os, re, sys, time, urllib.error, urllib.request, uuid, zlib
+import argparse, base64, csv, datetime as dt, hashlib, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 from pathlib import Path
 
 try:
@@ -780,11 +780,11 @@ def send_quiz(chat, q, img, tags):
     return False, notes
 
 # ───────────────────────── Cloudflare Workers AI ─────────────────────────
-def cf_run(model, payload, tries=3):
+def cf_run(model, payload, tries=3, files=None):
     acc, tok = env("CF_ACCOUNT_ID"), env("CF_API_TOKEN")
     if not acc or not tok: raise ApiError(0, "не заданы CF_ACCOUNT_ID / CF_API_TOKEN")
     url = f"{env('CF_API_BASE', 'https://api.cloudflare.com/client/v4')}/accounts/{acc}/ai/run/{model}"
-    if "flux-2" in model: body, ct = multipart(payload, {}); timeout, tries = 150, 2      # FLUX.2 принимает только форму (multipart), не JSON
+    if "flux-2" in model: body, ct = multipart(payload, files or {}); timeout, tries = 150, 2      # FLUX.2 принимает только форму (multipart), не JSON
     else: body, ct, timeout = json.dumps(payload).encode(), "application/json", 180
     _, raw, h = http("POST", url, {"Authorization": f"Bearer {tok}", "Content-Type": ct}, body, timeout=timeout, tries=tries)
     if (h.get("Content-Type") or h.get("content-type") or "").startswith("image/"): return raw
@@ -854,7 +854,7 @@ def rubric_prompt(rubric):
         if key.lower() in (rubric or "").lower(): return f"{scene}, {STYLE}"
     return f"{DEFAULT_SCENE}, {STYLE}"
 
-DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-dev"   # бесплатно в пределах 10 000 нейронов в сутки: одна картинка ≈ 3 300
+DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-dev"   # бесплатно в пределах 10 000 нейронов в сутки: одна картинка ≈ 3 300, с образцом рыбы ≈ 3 700
 BACKUP_IMAGE_MODEL = "@cf/leonardo/lucid-origin"           # запасная, если основная не ответила: ≈ 2 800
 MODEL_NAMES = {DEFAULT_IMAGE_MODEL: "FLUX.2 Dev", BACKUP_IMAGE_MODEL: "Lucid Origin"}
 IMG_SIZE = 1024
@@ -865,7 +865,7 @@ def image_model(): return env("CF_IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
 def image_params(model, prompt):
     """Параметры рисующей модели: у FLUX.2 размер и steps, у FLUX.1 только steps ≤ 8, у Leonardo (Lucid Origin, Phoenix) — размер и num_steps."""
     if "flux-2" in model:
-        p = {"prompt": prompt[:2000], "width": IMG_SIZE, "height": IMG_SIZE}
+        p = {"prompt": prompt[:3000], "width": IMG_SIZE, "height": IMG_SIZE}
         if "klein" not in model: p["steps"] = int(env("IMAGE_STEPS", "22"))     # 22 шага: картинка, тест и запасная модель вместе укладываются в суточный лимит
         return p
     if "flux" in model: return {"prompt": prompt[:2000], "steps": int(env("IMAGE_STEPS", "8"))}
@@ -877,7 +877,7 @@ def image_params(model, prompt):
 def image_cost(model):
     """Примерная цена одной картинки в «нейронах» Cloudflare (по прайсу; 0 — неизвестная модель)."""
     tiles = (IMG_SIZE // 512) ** 2
-    if "flux-2-dev" in model: return round(37.5 * tiles * int(env("IMAGE_STEPS", "22")))
+    if "flux-2-dev" in model: return round((37.5 * tiles + 18.75) * int(env("IMAGE_STEPS", "22")))      # вместе с образцом рыбы
     if "flux-2-klein-9b" in model: return 1364
     if "flux-2-klein-4b" in model: return 105
     if "flux" in model: return round(4.8 * tiles + 9.6 * int(env("IMAGE_STEPS", "8")))
@@ -892,7 +892,51 @@ def why(e):
     return str(e)[:300]
 
 def take_notes():
-    out = list(IMG_NOTES); IMG_NOTES.clear(); return out
+    out = REF_NOTES + IMG_NOTES; REF_NOTES.clear(); IMG_NOTES.clear(); return out
+
+# Образцы рыб для FLUX.2: словами точную форму рыбы модель не повторяет, поэтому вместе с описанием ей уходит настоящее фото этого вида.
+# Фото только показывается модели, в канал не попадает. Все снимки с Wikimedia Commons, отданы авторами в общественное достояние (public domain).
+# Ключ — название рыбы в промпте (как в DRAW_NAME); файлов может быть несколько: второй берётся, если первый не скачался.
+REFS = {
+    "freshwater bronze bream": ("Carp_bream1.jpg",                       # лящ, океанариум, Санкт-Петербург; автор Микова Наталия
+                                "Abramis_brama_Prague_Vltava_1.jpg"),    # лящ, выставка «Под гладью Влтавы», Прага; автор Karelj
+}
+REF_LEAD = ("Create a new photograph. The attached reference photo shows a real {fish}: every {fish} in the new picture must have exactly the same body outline and body depth, "
+            "head, mouth, eyes, scales, colouring and the same number, shape, size and position of fins as the fish in the reference photo. "
+            "Do not copy the reference photo itself: new scene, new background and new light, as described next. ")
+REF_NOTES = []; _REF_CACHE = {}
+
+def jpeg_size(b):
+    """(ширина, высота) JPEG или None."""
+    if b[:2] != b"\xff\xd8": return None
+    i = 2
+    while i + 9 < len(b):
+        if b[i] != 0xFF: return None
+        m, n = b[i + 1], int.from_bytes(b[i + 2:i + 4], "big")
+        if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC): return int.from_bytes(b[i + 7:i + 9], "big"), int.from_bytes(b[i + 5:i + 7], "big")
+        i += 2 + n
+    return None
+
+def ref_name(prompt):
+    """Рыба из промпта, для которой есть образец (если таких несколько — та, что названа первой)."""
+    found = [(prompt.find(k), k) for k in REFS if k in prompt]
+    return min(found)[1] if found else None
+
+def ref_photo(fish):
+    """Образец 500 точек по ширине (Cloudflare принимает только меньше 512×512). Не скачался ни один — ApiError."""
+    if fish in _REF_CACHE: return _REF_CACHE[fish]
+    ua = {"User-Agent": f"{UA} (+https://github.com/{env('GITHUB_REPOSITORY_OWNER', 'github')}; one fish photo per day for a Telegram fishing channel)"}
+    errs = []
+    for f in REFS[fish]:
+        h = hashlib.md5(f.encode()).hexdigest(); q = urllib.parse.quote(f)
+        for url in (f"{env('REF_BASE', 'https://commons.wikimedia.org')}/wiki/Special:FilePath/{q}?width=500",
+                    f"{env('REF_BASE2', 'https://upload.wikimedia.org')}/wikipedia/commons/thumb/{h[0]}/{h[:2]}/{q}/500px-{q}"):
+            try:
+                _, raw, _ = http("GET", url, ua, timeout=40, tries=2); size = jpeg_size(raw)
+                if not size or max(size) >= 512 or len(raw) < 1000: raise ApiError(200, f"не подходит: {size}")
+                _REF_CACHE[fish] = raw; return raw
+            except Exception as e: errs.append(f"{f}: {e}"[:150])
+    raise ApiError(0, "образец не скачался: " + "; ".join(errs))
 
 def gen_image(prompt):
     """Рисует основная модель, при сбое — запасная. Если основная на этом посте уже не ответила, второй раз её не ждём."""
@@ -903,7 +947,11 @@ def gen_image(prompt):
     return draw(BACKUP_IMAGE_MODEL, prompt)
 
 def draw(model, prompt):
-    res = cf_run(model, image_params(model, prompt))
+    files = None; fish = ref_name(prompt) if "flux-2" in model else None      # образцы понимает только FLUX.2
+    if fish:
+        try: files = {"input_image_0": ("reference.jpg", ref_photo(fish), "image/jpeg")}; prompt = REF_LEAD.format(fish=fish) + prompt
+        except Exception as e: REF_NOTES.append(f"Картинка нарисована без образца рыбы. {str(e)[:400]}")
+    res = cf_run(model, image_params(model, prompt), files=files)
     if isinstance(res, dict): res = res.get("image") or res.get("images", [None])[0]
     img = res if isinstance(res, (bytes, bytearray)) else base64.b64decode(res or "")
     if len(img) < 1000 or not (img[:3] == b"\xff\xd8\xff" or img[:8] == b"\x89PNG\r\n\x1a\n" or img[:4] == b"RIFF"):
@@ -1036,31 +1084,32 @@ def cmd_post(a):
         alert(f"⚠️ Пост №{row['n']} вышел {'без фото' if not with_photo else 'с фото, но были сбои'}.\n" + "\n".join(problems)[:3000])
     return 0
 
-COMPARE_POST = 12   # лящ: на этом посте прежняя модель нарисовала не ту рыбу
-def compare_models(admin, plan, n):
-    """Один и тот же пост и один и тот же промпт — двум моделям, обе картинки в личку."""
-    row = next((r for r in plan if int(r["n"]) == n), None)
+TEST_POST = 12   # лящ: на этом посте модели рисовали не ту рыбу
+def test_picture(admin, plan, n):
+    """Картинка к одному посту в личку: сначала образец (если он есть для этой рыбы), потом то, что нарисовала модель."""
+    row = next((r for r in plan if int(r["n"]) == n), None); m = image_model()
     if not row: raise ApiError(0, f"в плане нет поста №{n}")
-    main, old = image_model(), BACKUP_IMAGE_MODEL; ok = 0; errs = {}
-    def first(p):
-        try: return draw(main, p)
-        except Exception as e: errs[main] = why(e); return b""        # промпт нужен и второй модели, поэтому сбой запоминаем, а не прерываемся
-    img, prompt, src, problems = make_visual(row["text"], row["rubric"], first)
-    pics = [(main, "новая модель", img)]
-    try: pics.append((old, "прежняя модель", draw(old, prompt)))
-    except Exception as e: errs[old] = why(e); pics.append((old, "прежняя модель", b""))
-    for i, (m, label, pic) in enumerate(pics, 1):
-        cap = f"🧪 {i}. {model_name(m)} ({label}) · пост №{n}"
-        if pic: ok += 1; tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", pic, "image/jpeg")}, tries=3)
-        else: tg("sendMessage", {"chat_id": admin, "text": f"{cap}\n❌ картинки нет: {errs.get(m, 'неизвестная причина')}"[:4000]})
-    tg("sendMessage", {"chat_id": admin, "text": (f"Текст поста:\n{row['text']}\n\nпромпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else ""))[:4000]})
-    tg("sendMessage", {"chat_id": admin, "text": "🧪 Сравнение готово, в канал ничего не ушло. Сегодня тест больше не запускайте: бесплатного лимита может не хватить на картинку к посту."})
-    say(f"сравнение моделей: картинок {ok}/2"); return 0 if ok else 1
+    fish = ref_name(compose(row["text"], "", row["rubric"])); errs = []
+    if fish:
+        try: ref = ref_photo(fish)
+        except Exception as e:                                       # без образца проверять нечего: лимит не тратим
+            tg("sendMessage", {"chat_id": admin, "text": f"❌ Тест остановлен, лимит не потрачен. {str(e)[:900]}"}); return 1
+        tg("sendPhoto", {"chat_id": admin, "caption": "🧪 1. Образец: настоящее фото, его видит только модель, в канал оно не попадает"}, {"photo": ("ref.jpg", ref, "image/jpeg")}, tries=3)
+    def once(p):
+        try: return draw(m, p)
+        except Exception as e: errs.append(why(e)); return b""
+    img, prompt, src, problems = make_visual(row["text"], row["rubric"], once)
+    cap = f"🧪 {'2. Новая картинка по образцу' if fish else 'Картинка (образца для этой рыбы нет)'} · пост №{n} · {model_name(m)}"
+    if img: tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", img, "image/jpeg")}, tries=3)
+    else: tg("sendMessage", {"chat_id": admin, "text": f"{cap}\n❌ картинки нет: {errs[0] if errs else 'неизвестная причина'}"[:4000]})
+    tg("sendMessage", {"chat_id": admin, "text": (f"промпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else ""))[:4000]})
+    tg("sendMessage", {"chat_id": admin, "text": "🧪 Тест окончен, в канал ничего не ушло. Сегодня больше не запускайте: бесплатного лимита может не хватить на картинку к посту."})
+    say(f"тест поста №{n}: " + ("картинка есть" if img else "картинки нет")); return 0 if img else 1
 
 def cmd_test(a):
     plan = load_plan(a.plan); st = load_state(a.state); admin = env("ADMIN_CHAT_ID")
     if not admin: raise ApiError(0, "не задан ADMIN_CHAT_ID (ваш личный чат)")
-    if a.n or (a.count == 5 and image_model() == DEFAULT_IMAGE_MODEL): return compare_models(admin, plan, a.n or COMPARE_POST)   # кнопка «Тест» без изменений (5) = сравнение
+    if a.n or (a.count == 5 and image_model() == DEFAULT_IMAGE_MODEL): return test_picture(admin, plan, a.n or TEST_POST)   # кнопка «Тест» без изменений (5) = картинка к посту TEST_POST
     cost = image_cost(image_model()); count = a.count
     if cost: count = max(1, min(a.count, 6000 // cost))           # тест тратит не больше ~6 000 из 10 000 бесплатных нейронов в сутки
     if count < a.count:
