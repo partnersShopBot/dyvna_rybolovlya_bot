@@ -750,9 +750,9 @@ def quiz_image(q):
     """(картинка|None, промпт, проблемы). Без картинки викторина не выходит, поэтому попыток две."""
     p = quiz_prompt(q)[:1900]; problems = []
     for _ in range(2):
-        try: return gen_image(p), p, problems
+        try: img = gen_image(p); return img, p, problems + take_notes()
         except Exception as e: problems.append(f"фото-модель: {e}")
-    return None, p, problems
+    return None, p, problems + take_notes()
 
 def quiz_tags(q, plan):
     row = next((r for r in plan if r["n"] == q["post"]), None)
@@ -784,8 +784,9 @@ def cf_run(model, payload, tries=3):
     acc, tok = env("CF_ACCOUNT_ID"), env("CF_API_TOKEN")
     if not acc or not tok: raise ApiError(0, "не заданы CF_ACCOUNT_ID / CF_API_TOKEN")
     url = f"{env('CF_API_BASE', 'https://api.cloudflare.com/client/v4')}/accounts/{acc}/ai/run/{model}"
-    _, raw, h = http("POST", url, {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
-                     json.dumps(payload).encode(), timeout=180, tries=tries)
+    if "flux-2" in model: body, ct = multipart(payload, {}); timeout, tries = 150, 2      # FLUX.2 принимает только форму (multipart), не JSON
+    else: body, ct, timeout = json.dumps(payload).encode(), "application/json", 180
+    _, raw, h = http("POST", url, {"Authorization": f"Bearer {tok}", "Content-Type": ct}, body, timeout=timeout, tries=tries)
     if (h.get("Content-Type") or h.get("content-type") or "").startswith("image/"): return raw
     j = json.loads(raw)
     if isinstance(j, dict) and j.get("success") is False: raise ApiError(200, json.dumps(j.get("errors"), ensure_ascii=False)[:400])
@@ -853,13 +854,20 @@ def rubric_prompt(rubric):
         if key.lower() in (rubric or "").lower(): return f"{scene}, {STYLE}"
     return f"{DEFAULT_SCENE}, {STYLE}"
 
-DEFAULT_IMAGE_MODEL = "@cf/leonardo/lucid-origin"   # FLUX schnell рыб рисует плохо; Lucid Origin сильнее, но дороже (≈2,8 тыс. нейронов за картинку)
+DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-dev"   # бесплатно в пределах 10 000 нейронов в сутки: одна картинка ≈ 3 300
+BACKUP_IMAGE_MODEL = "@cf/leonardo/lucid-origin"           # запасная, если основная не ответила: ≈ 2 800
+MODEL_NAMES = {DEFAULT_IMAGE_MODEL: "FLUX.2 Dev", BACKUP_IMAGE_MODEL: "Lucid Origin"}
 IMG_SIZE = 1024
+IMG_NOTES = []   # почему рисовала запасная модель: попадёт в сообщение владельцу
 
 def image_model(): return env("CF_IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
 
 def image_params(model, prompt):
-    """Параметры рисующей модели: у FLUX свои (steps ≤ 8), у Leonardo (Lucid Origin, Phoenix) — размер и num_steps."""
+    """Параметры рисующей модели: у FLUX.2 размер и steps, у FLUX.1 только steps ≤ 8, у Leonardo (Lucid Origin, Phoenix) — размер и num_steps."""
+    if "flux-2" in model:
+        p = {"prompt": prompt[:2000], "width": IMG_SIZE, "height": IMG_SIZE}
+        if "klein" not in model: p["steps"] = int(env("IMAGE_STEPS", "22"))     # 22 шага: картинка, тест и запасная модель вместе укладываются в суточный лимит
+        return p
     if "flux" in model: return {"prompt": prompt[:2000], "steps": int(env("IMAGE_STEPS", "8"))}
     n = int(env("IMAGE_STEPS", "20"))
     p = {"prompt": prompt[:2000], "width": IMG_SIZE, "height": IMG_SIZE, "num_steps": n}
@@ -869,13 +877,32 @@ def image_params(model, prompt):
 def image_cost(model):
     """Примерная цена одной картинки в «нейронах» Cloudflare (по прайсу; 0 — неизвестная модель)."""
     tiles = (IMG_SIZE // 512) ** 2
+    if "flux-2-dev" in model: return round(37.5 * tiles * int(env("IMAGE_STEPS", "22")))
+    if "flux-2-klein-9b" in model: return 1364
+    if "flux-2-klein-4b" in model: return 105
     if "flux" in model: return round(4.8 * tiles + 9.6 * int(env("IMAGE_STEPS", "8")))
     if "lucid" in model: return 636 * tiles + 12 * int(env("IMAGE_STEPS", "20"))
     if "phoenix" in model: return 530 * tiles + 10 * int(env("IMAGE_STEPS", "20"))
     return 0
 
+def model_name(m): return MODEL_NAMES.get(m, m.rsplit("/", 1)[-1])
+
+def why(e):
+    if "daily free allocation" in str(e): return "на сегодня закончился бесплатный лимит Cloudflare, он обновится в 02:00–03:00 по Киеву"
+    return str(e)[:300]
+
+def take_notes():
+    out = list(IMG_NOTES); IMG_NOTES.clear(); return out
+
 def gen_image(prompt):
-    model = image_model()
+    """Рисует основная модель, при сбое — запасная. Если основная на этом посте уже не ответила, второй раз её не ждём."""
+    main = image_model()
+    if main != BACKUP_IMAGE_MODEL and not IMG_NOTES:
+        try: return draw(main, prompt)
+        except Exception as e: IMG_NOTES.append(f"{model_name(main)} не ответила, рисовала запасная модель {model_name(BACKUP_IMAGE_MODEL)}. Причина: {why(e)}")
+    return draw(BACKUP_IMAGE_MODEL, prompt)
+
+def draw(model, prompt):
     res = cf_run(model, image_params(model, prompt))
     if isinstance(res, dict): res = res.get("image") or res.get("images", [None])[0]
     img = res if isinstance(res, (bytes, bytearray)) else base64.b64decode(res or "")
@@ -883,9 +910,9 @@ def gen_image(prompt):
         raise ApiError(200, "модель вернула не изображение")
     return bytes(img)
 
-def make_visual(text, rubric):
+def make_visual(text, rubric, gen=None):
     """(фото|None, использованный промпт, источник промпта, список проблем)"""
-    problems = []; ms = main_scene(text)
+    problems = []; ms = main_scene(text); gen = gen or gen_image
     cat = catfish_prompt(text)
     if cat and ms:                                             # сом: проверенный промпт + главное поста первой фразой
         if ms[0] in ("strike", "sleep", "fishany"): pass       # засада на дне уже и есть главное
@@ -900,13 +927,13 @@ def make_visual(text, rubric):
         p = compose(text, raw or "", rubric)
     if "photo" not in p.lower(): p = p.rstrip(". ") + ", " + STYLE
     p = p[:1900]
-    try: return gen_image(p), p, src, problems
+    try: img = gen(p); return img, p, src, problems + take_notes()
     except Exception as e: problems.append(f"фото-модель: {e}")
     if src.startswith("llm:"):
         p2 = compose(text, "", rubric)
-        try: return gen_image(p2), p2, "template(after-fail)", problems
+        try: img = gen(p2); return img, p2, "template(after-fail)", problems + take_notes()
         except Exception as e: problems.append(f"фото-модель (запасной промпт): {e}")
-    return None, p, src, problems
+    return None, p, src, problems + take_notes()
 
 # ───────────────────────── план и состояние ─────────────────────────
 def load_plan(path):
@@ -1009,9 +1036,31 @@ def cmd_post(a):
         alert(f"⚠️ Пост №{row['n']} вышел {'без фото' if not with_photo else 'с фото, но были сбои'}.\n" + "\n".join(problems)[:3000])
     return 0
 
+COMPARE_POST = 12   # лящ: на этом посте прежняя модель нарисовала не ту рыбу
+def compare_models(admin, plan, n):
+    """Один и тот же пост и один и тот же промпт — двум моделям, обе картинки в личку."""
+    row = next((r for r in plan if int(r["n"]) == n), None)
+    if not row: raise ApiError(0, f"в плане нет поста №{n}")
+    main, old = image_model(), BACKUP_IMAGE_MODEL; ok = 0; errs = {}
+    def first(p):
+        try: return draw(main, p)
+        except Exception as e: errs[main] = why(e); return b""        # промпт нужен и второй модели, поэтому сбой запоминаем, а не прерываемся
+    img, prompt, src, problems = make_visual(row["text"], row["rubric"], first)
+    pics = [(main, "новая модель", img)]
+    try: pics.append((old, "прежняя модель", draw(old, prompt)))
+    except Exception as e: errs[old] = why(e); pics.append((old, "прежняя модель", b""))
+    for i, (m, label, pic) in enumerate(pics, 1):
+        cap = f"🧪 {i}. {model_name(m)} ({label}) · пост №{n}"
+        if pic: ok += 1; tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", pic, "image/jpeg")}, tries=3)
+        else: tg("sendMessage", {"chat_id": admin, "text": f"{cap}\n❌ картинки нет: {errs.get(m, 'неизвестная причина')}"[:4000]})
+    tg("sendMessage", {"chat_id": admin, "text": (f"Текст поста:\n{row['text']}\n\nпромпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else ""))[:4000]})
+    tg("sendMessage", {"chat_id": admin, "text": "🧪 Сравнение готово, в канал ничего не ушло. Сегодня тест больше не запускайте: бесплатного лимита может не хватить на картинку к посту."})
+    say(f"сравнение моделей: картинок {ok}/2"); return 0 if ok else 1
+
 def cmd_test(a):
     plan = load_plan(a.plan); st = load_state(a.state); admin = env("ADMIN_CHAT_ID")
     if not admin: raise ApiError(0, "не задан ADMIN_CHAT_ID (ваш личный чат)")
+    if a.n or (a.count == 5 and image_model() == DEFAULT_IMAGE_MODEL): return compare_models(admin, plan, a.n or COMPARE_POST)   # кнопка «Тест» без изменений (5) = сравнение
     cost = image_cost(image_model()); count = a.count
     if cost: count = max(1, min(a.count, 6000 // cost))           # тест тратит не больше ~6 000 из 10 000 бесплатных нейронов в сутки
     if count < a.count:
@@ -1089,7 +1138,7 @@ def main():
     ap.add_argument("--plan", default=str(HERE / "plan_uk.csv")); ap.add_argument("--state", default=str(HERE / "state.json")); ap.add_argument("--quiz", default=str(HERE / QUIZ_FILE))
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("post"); p.add_argument("--force", action="store_true"); p.add_argument("--dry-run", action="store_true")
-    t = sub.add_parser("test"); t.add_argument("--count", type=int, default=5)
+    t = sub.add_parser("test"); t.add_argument("--count", type=int, default=5); t.add_argument("--n", type=int, default=0)
     sub.add_parser("check"); sub.add_parser("whoami")
     a = ap.parse_args()
     try: return {"post": cmd_post, "test": cmd_test, "check": cmd_check, "whoami": cmd_whoami}[a.cmd](a)
