@@ -1,0 +1,19 @@
+name: Временно — сбор фото рыб
+on:
+  push:
+    branches: [tmp-foto]
+permissions:
+  contents: read
+jobs:
+  harvest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
+      - run: python3 harvest.py
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow
+      - run: python3 rank.py
+      - uses: actions/upload-artifact@v4
+        with: { name: top, path: top, retention-days: 5 }
