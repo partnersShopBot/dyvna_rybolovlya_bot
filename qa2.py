@@ -22,7 +22,8 @@ if rows:
         try:
             small = ImageOps.exif_transpose(Image.open(f"w/{o['i']:03d}.jpg")).convert("RGB"); a = det(small, "fish. human hand. person. ruler.", .3)
             o["fish"] = sum("fish" in l for _, l, _ in a); o["hands"] = round(max([s for s, l, _ in a if "hand" in l or "person" in l] or [0]), 2); o["ruler"] = round(max([s for s, l, _ in a if "ruler" in l] or [0]), 2)
-            url = M["thumb"].replace("/500px-", "/1920px-") if o["w"] > 1920 else M["url"]; big = ImageOps.exif_transpose(Image.open(__import__("io").BytesIO(get(url)))).convert("RGB")
+            url = o.get("use") or (M["thumb"].replace("/500px-", "/1920px-") if o["w"] > 1920 else M["url"]); big = ImageOps.exif_transpose(Image.open(__import__("io").BytesIO(get(url)))).convert("RGB")
+            if o.get("c"): big = big.crop(tuple(round(v * big.size[j % 2]) for j, v in enumerate(o["c"])))
             # сторона головы: голосуют форма хвоста, поиск головы, хвоста и глаза на вырезке
             forkless = key in ("wels_catfish", "eel", "burbot", "weatherfish", "round_goby", "ruffe"); geo = "L" if o["tr"][0] > max(1.12, o["tl"][0]) else "R" if o["tl"][0] > max(1.12, o["tr"][0]) else ("L" if o["thickL"] > 1.25 * o["thickR"] else "R" if o["thickR"] > 1.25 * o["thickL"] else "?")
             c0, st = scene.cut_fish(big, ses, "R", o["ang"]); g, p = on_grey(c0); W = g.size[0]; mx = lambda b: (b[0] + b[2]) / 2 / W; sm = lambda b, k=.6: (b[2] - b[0]) / W < k; V = {}
@@ -37,7 +38,7 @@ if rows:
             head = votes[0]; c = c0.transpose(Image.FLIP_LEFT_RIGHT) if head == "L" else c0; g, p = on_grey(c); W, H = g.size
             e = [(s, b) for s, l, b in det(g, "eye.", .15) if (b[2] - b[0]) / W < .16 and mx(b) > .55]; o["eye"] = [round(((e[0][1][0] + e[0][1][2]) / 2 - p) / c.size[0], 3), round(((e[0][1][1] + e[0][1][3]) / 2 - p) / c.size[1], 3), round((e[0][1][2] - e[0][1][0]) / c.size[0], 3), round(e[0][0], 2)] if e else None
             f = [(s, b) for s, l, b in det(g, "dorsal fin.", .2) if (b[2] - b[0]) / W < .7 and (b[3] - b[1]) / H < .7]; o["dors"] = [round((b[0] + b[2]) / 2 / W, 2) for s, b in f[:1]] + [round((b[1] + b[3]) / 2 / H, 2) for s, b in f[:1]]
-            o.update(head=head, cut=list(c.size), Lorig=round(o["Lrel"] * o["w"]), share=st["share"], edge=st["edge"], use=url); c.save(f"cuts/{o['i']:03d}.png")
+            o.update(head=head, cut=list(c.size), Lorig=round(o["Lrel"] * o["w"]), share=st["share"], edge=st["edge"], a=st["area"], use=url); c.save(f"cuts/{o['i']:03d}.png")
             if st["share"] < .98 or st["edge"] > .006: no(o, "вырезка на полном размере хуже")
             elif o["hands"] >= .45: no(o, "руки")
             elif c.size[0] < 760: no(o, "мелкая")
@@ -69,5 +70,5 @@ ok_ = lambda o: "bad" not in o and o["rank"] <= 6 and o["sp"] >= .04 and all(o["
 json.dump([o["i"] for o in sorted((o for o in rows if ok_(o)), key=lambda o: -(o["q"] + o["q2"] - o["soft"] * .5 + min(o["Lorig"], 2000) / 20000 + min(o["sp"], .5) * .1))], open("cuts/ok.json", "w"))
 for o in rows:
     if "bad" in o: continue
-    M = meta[str(o["i"])]; print("СНИМОК " + json.dumps({"key": key, **{k: o.get(k) for k in ("i", "title", "w", "h", "Lorig", "cut", "q", "q2", "soft", "ratio", "body", "ang", "cs", "votes", "head", "eye", "dors", "sp", "rank", "top3", "cl", "fish", "hands", "ruler", "lum", "blown", "dark", "sat", "use")}, "lic": M["lic"], "licurl": M["licurl"], "artist": M["artist"], "attr": M["attr"], "user": M["user"], "desc": M["desc"][:140]}, ensure_ascii=False))
+    M = meta[str(o["i"])]; print("СНИМОК " + json.dumps({"key": key, **{k: o.get(k) for k in ("i", "title", "w", "h", "Lorig", "cut", "q", "q2", "soft", "ratio", "body", "ang", "cs", "votes", "head", "eye", "dors", "sp", "rank", "top3", "cl", "fish", "hands", "ruler", "lum", "blown", "dark", "sat", "a", "c", "use")}, "lic": M["lic"], "licurl": M["licurl"], "artist": M["artist"], "attr": M["attr"], "user": M["user"], "desc": M["desc"][:140]}, ensure_ascii=False))
 print(f"ИТОГ2 {key}: годных {len([o for o in rows if 'bad' not in o])}, отсев {why}")

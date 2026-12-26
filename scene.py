@@ -187,6 +187,21 @@ def jpeg(im, q=92):
     b = io.BytesIO(); im.save(b, "JPEG", quality=q); return b.getvalue()
 
 
+# ───────────── вода без модели ─────────────
+def water(size, rng):
+    """Простая толща воды: цвет, лучи сверху, муть. Запасной фон на случай, если рисующие модели не ответили или кончился лимит."""
+    W, H = size; tones = (((.30, .52, .42), (.045, .16, .12), (.008, .035, .030)), ((.22, .46, .50), (.030, .12, .16), (.005, .025, .040)), ((.42, .46, .24), (.10, .13, .05), (.020, .028, .012)), ((.30, .50, .30), (.05, .14, .06), (.010, .032, .016)))
+    top, mid, low = (np.array(c, np.float32) for c in tones[int(rng.integers(len(tones)))]); y = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]; k = float(rng.uniform(.38, .55))
+    B = (np.where(y < k, top + (mid - top) * np.clip(y / k, 0, 1) ** .7, mid + (low - mid) * np.clip((y - k) / (1 - k), 0, 1) ** .8) * np.ones((1, W, 1), np.float32)).astype(np.float32)
+    def cloud(n, r): a = blur(rng.random((H // n + 2, W // n + 2)).astype(np.float32), r); a = (a - a.min()) / (a.max() - a.min()); return np.asarray(Image.fromarray(a, "F").resize((W, H), Image.BICUBIC))[..., None]
+    B = B * (.80 + .40 * cloud(12, 7)) * (.92 + .16 * cloud(4, 5)); xx, yy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32)); sx, rays = W * float(rng.uniform(.25, .75)), np.zeros((H, W), np.float32)
+    for _ in range(int(rng.integers(6, 11))):                               # лучи расходятся от одной точки над водой
+        a = float(rng.uniform(-.62, .62)); w = float(rng.uniform(.012, .05)); ang = np.arctan2(xx - sx, yy + H * .35); rays += float(rng.uniform(.3, 1)) * np.exp(-((ang - a) / w) ** 2)
+    B = B + (rays * np.exp(-3.2 * yy / H))[..., None] * top * .55
+    ripple = blur(rng.normal(0, 1, (H // 3 + 1, W // 14 + 1)).astype(np.float32), 1.2); ripple = np.asarray(Image.fromarray(ripple, "F").resize((W, H), Image.BICUBIC)); B = B * (1 + .55 * ripple * np.exp(-14 * yy / H))[..., None]
+    return Image.fromarray(np.clip(srgb(blur(np.clip(B, 0, None), 1.5)), 0, 255).astype(np.uint8))
+
+
 # ───────────── макеты ─────────────
 def build(bg, cuts, layout, rng, eye=(.93, .4), bottom=False, calm=False):
     """Готовая картинка: bg — сцена без рыбы (PIL), cuts — вырезки (первая главная), layout — макет, eye — где глаз на первой вырезке (доли ширины и высоты)."""
