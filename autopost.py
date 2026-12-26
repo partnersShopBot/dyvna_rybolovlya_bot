@@ -8,12 +8,12 @@
 
 Только стандартная библиотека Python 3.9+. Команды:
   post   [--force] [--dry-run]   опубликовать следующий пост (если сейчас «окно» и оно свободно)
-  test   [--count 5]             прислать N тестовых фото с промптами в личный чат (состояние не меняется)
+  test   [--fish щука]           прислать в личный чат образец и пробную картинку для этой рыбы (состояние не меняется)
   check                          проверить токены и права
   whoami                         показать id чатов, которые писали боту
 """
 from __future__ import annotations
-import argparse, base64, csv, datetime as dt, hashlib, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
+import argparse, base64, csv, datetime as dt, hashlib, html, http.client as hc, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 from pathlib import Path
 
 try:
@@ -27,8 +27,10 @@ HERE = Path(__file__).resolve().parent
 UA = "divna-rybolovlya-autopost/1.0"
 WINDOW = (17, 20)                 # окно публикации по Киеву: с 17:00 до 20:00 (20:00 не включая)
 DEFAULT_TEXT_MODELS = ("@cf/meta/llama-3.1-8b-instruct-fp8-fast,"
-                       "@cf/meta/llama-3.2-3b-instruct,"
-                       "@cf/google/gemma-4-26b-a4b-it")
+                       "@cf/google/gemma-4-26b-a4b-it,"
+                       "@cf/ibm-granite/granite-4.0-h-micro,"
+                       "@cf/meta/llama-3.3-70b-instruct-fp8-fast,"
+                       "@cf/qwen/qwen3.8-27b")          # если Cloudflare отключит первую, бот сам перейдёт к следующей
 STYLE = "photorealistic photo, natural light, sharp focus, high detail"
 RUBRIC_PROMPTS = {   # запасные описания, если модель-«сценарист» недоступна
     "Риба": "underwater close-up of a freshwater fish among aquatic plants, sunlight rays in clear water",
@@ -66,9 +68,9 @@ FEWSHOT = [
 # Словарь: название в тексте поста -> точное английское название. Бот сам подставляет его модели и проверяет ответ.
 NLB, NLA = "(?<![а-яіїєґ])", "(?![а-яіїєґ])"
 SPECIES = [  # (как называем по-украински, по-английски, регулярное выражение)
-    ("сом", "wels catfish", r"сом(?:а|у|і|ом|ові|ів|и|ам|ами|ик\w*)?"), ("щука", "northern pike", r"щук\w*"),
+    ("сом", "wels catfish", r"сом(?:а|у|і|ом|ові|ів|и|ам|ами|ик\w*)?"), ("щука", "northern pike", r"щук\w*|щуці"),
     ("окунь", "perch", r"окун\w*"), ("короп", "common carp", r"короп\w*"), ("судак", "zander", r"судак\w*"),
-    ("лящ", "bream", r"лящ\w*"), ("плотва", "roach", r"плотв\w*|плотиц\w*|плітк\w*|плітц\w*"), ("карась", "crucian carp", r"карас\w*"),
+    ("лящ", "bream", r"лящ\w*"), ("плотва", "roach", r"плотв\w*|плотиц\w*|плітк\w*|плітц\w*"), ("сріблястий карась", "silver crucian", r"(?:срібляст|срібн)\w*\s+карас\w*"), ("карась", "crucian carp", r"карас\w*"),
     ("райдужна форель", "rainbow trout", r"райдужн\w*\s+форел\w*"), ("струмкова форель", "brown trout", r"(?:струмков\w*|озерн\w*)\s+форел\w*|кумж\w*"),
     ("форель", "trout", r"форел\w*"), ("лосось", "salmon", r"лосос\w*"), ("харіус", "grayling", r"харіус\w*"),
     ("налим", "burbot", r"налим\w*|минь|мин(?:я|ю|ем)"), ("лин", "tench", r"лин(?:а|у|ом|ів|и|ам|ами|ові)?"),
@@ -91,6 +93,7 @@ LOOK = {  # внешность рыбы для рисующей модели: 4�
     "bream": ("a deep flat body about two and a half times as long as it is deep, a humped back rising behind a small head, a small dark eye, a short blunt snout with a small downturned mouth, a dark olive-brown back and dull golden-bronze sides with small neat scales, one short pointed triangular dorsal fin just behind the middle of the back, a very long anal fin, a deeply forked tail and dark grey-brown fins", r"humped back|bronze"),
     "roach": ("a silvery body with a bluish back and a white belly, a red eye, red-orange fins, and a dorsal fin above the pelvic fins", r"red eye"),
     "crucian carp": ("a deep oval golden-bronze body with a greenish back and regular large scales, a small head with a small eye and a small mouth with thin lips, one long low dorsal fin that runs along most of the back, dull reddish fins and a slightly notched tail", r"long low dorsal"),
+    "silver crucian": ("a deep silver-grey body with a darker olive-grey back and large neat scales, a small head with a small mouth and no barbels, one long dorsal fin with a straight edge that runs along most of the back, grey fins and a slightly forked tail", r"silver-grey"),
     "trout": ("a slim streamlined body with many small dark spots, a pale belly, a small adipose fin near the tail and a nearly square tail", r"adipose"),
     "rainbow trout": ("a slim silvery body with a pink-red stripe along the side, small black spots on the back, sides and tail, and a small adipose fin", r"pink"),
     "brown trout": ("a slim golden-brown body with black spots and red spots with pale rings, a cream belly, and a small adipose fin", r"red spots"),
@@ -123,7 +126,7 @@ LOOK = {  # внешность рыбы для рисующей модели: 4�
 }
 LATIN = {  # научные названия: помогают рисующей модели не путать виды
     "wels catfish": "Silurus glanis", "northern pike": "Esox lucius", "perch": "Perca fluviatilis", "common carp": "Cyprinus carpio",
-    "zander": "Sander lucioperca", "bream": "Abramis brama", "roach": "Rutilus rutilus", "crucian carp": "Carassius carassius",
+    "zander": "Sander lucioperca", "bream": "Abramis brama", "roach": "Rutilus rutilus", "crucian carp": "Carassius carassius", "silver crucian": "Carassius gibelio",
     "rainbow trout": "Oncorhynchus mykiss", "brown trout": "Salmo trutta", "salmon": "Salmo salar",
     "grayling": "Thymallus thymallus", "burbot": "Lota lota", "tench": "Tinca tinca", "asp": "Leuciscus aspius", "chub": "Squalius cephalus",
     "ruffe": "Gymnocephalus cernua", "eel": "Anguilla anguilla", "sturgeon": "Acipenser", "bleak": "Alburnus alburnus",
@@ -164,6 +167,7 @@ def find_terms(table, text, limit=2):
         if m: found.append((m.start(), ua, en))
     names = {e for _, _, e in found}
     if names & {"rainbow trout", "brown trout"}: found = [f for f in found if f[2] != "trout"]
+    if "silver crucian" in names: found = [f for f in found if f[2] != "crucian carp"]
     return [(u, e) for _, u, e in sorted(found)][:limit]
 
 def reject_reason(p, text):
@@ -233,7 +237,7 @@ TOPICS = (
     ("mollusc", "thing", r"\bмушл\w*|\bмолюск\w*|\bперлівниц\w*|\bбеззубк\w*|\bдрейсен\w*|\bравлик\w*", "Freshwater mussels and snails on a lake bottom, close-up", "mussels"),
     ("crayfish", "thing", r"\bрак(?:и|а|ів|ами|ом)?\b|\bракоподібн\w*|\bлиняння рак\w*", "Freshwater crayfish with claws on a stony bottom, close-up", "crayfish"),
     ("frog", "thing", r"\bжаб\w*", "Green frog among lily pads at the water surface, close-up", "frog"),
-    ("insect", "thing", r"\bкомах\w*|\bметелик\w*|\bодноден\w*|\bбабк\w*|\bхрущ\w*|\bковалик\w*|\bкапустянк\w*|\bкомар\w*|\bличинк\w*|\bручейник\w*|\bволохокрил\w*|\bмух\w*|\bмуш\w*", "Mayfly sitting on the water surface, macro photo with ripples", "mayfly"),
+    ("insect", "thing", r"\bкомах\w*|\bметелик\w*|\bодноден\w*|\bбабк\w*|\bхрущ\w*|\bковалик\w*|\bкапустянк\w*|\bкомар\w*|\bличинк\w*|\bручейник\w*|\bволохокрил\w*|\bмух\w*|\bмуш\w*", "Small winged insect on the water surface, rings spreading around it, macro photo", "insect on the water"),
     ("corn", "thing", r"\bкукурудз\w*", "Close-up of yellow sweet corn kernels on a fishing hook", "corn kernels"),
     ("boilie", "thing", r"\bбойл\w*|\bпоп-?ап\w*|\bдамбел\w*|\bпелетс\w*|\bпелет\w*", "Close-up of round brown carp boilies and pellets in a wooden bowl", "boilies"),
     ("grain", "thing", r"\bгорох\w*|\bперлов\w*|\bпшениц\w*|\bконопл\w*|\bячм\w*|\bзерн\w*|\bнут\b|\bтигров\w+ горіх\w*|\bпшон\w*|\bбоби\b|\bмакух\w*|\bжмих\w*", "Close-up of boiled wheat, peas and hemp seeds for fishing bait in a wooden bowl", "grain bait"),
@@ -279,7 +283,7 @@ TOPICS = (
     ("lamp", "thing", r"\bліхтар\w*", "Glowing headlamp on a wooden pier at night beside a lake", "headlamp"),
     ("battery", "thing", r"\bакумулятор\w*|\bбатаре\w*|\bзапобіжник\w*|\bпроводк[аиу] живленн\w*|\bелектрожив\w*|\bлітієв\w*", "Marine battery with cables inside a fishing boat, close-up", "boat battery"),
     ("boat", "thing", r"\bчов(?:ен|н\w*)\b|\bкатер\w*|\bмотор\w*|\bякір\w*|\bякор\w*|\bгвинт\w*|\bкорпус\w+ човн\w*|\bвесл\w*|\bтролінг\w*|\bсплав(?:ом|у)\b", "Small fishing boat on a calm river, side view", "fishing boat"),
-    ("clothes", "thing", r"\bодяг\w*|\bgore-?tex\b|\bтермобіл\w*|\bкуртк\w*|\bчоб(?:оти|іт)\w*|\bчобіт\w*|\bвейдерс\w*|\bзаброд\w*|\bмембран\w+ (?:одяг\w*|ткан\w*|кост\w*)|\bшкарпет\w*|\bрукавич\w*|\bкостюм\w*|\bфліс\w*|\bнеопрен\w*|\bкапелюх\w*|\bкепк\w*", "Fishing jacket and rubber boots drying on a wooden fence by a lake", "fishing clothes"),
+    ("clothes", "thing", r"\bодяг\w*|\bgore-?tex\b|\bтермобіл\w*|\bкуртк\w*|\bчоб(?:оти|іт)\w*|\bчобіт\w*|\bвейдерс\w*|\bзаброд\w*|\bмембран\w+ (?:одяг\w*|ткан\w*|кост\w*)|\bшкарпет\w*|\bрукавич\w*|\bкостюм\w*|\bфліс\w*|\bнеопрен\w*|\bкапелюх\w*|\bкепк\w*", "Fishing jacket and rubber boots drying on a wooden fence by a lake", "jacket and rubber boots"),
     ("knife", "thing", r"\bнож(?:а|ем|ів)\b(?! льодо)|\bфілейн\w*|\bфіле\b|\bфілетув\w*", "Fishing knife on a wooden board by the water, close-up", "knife"),
     ("soup", "thing", r"\bюшк\w*|\bвух[аи]\b|\bказан\w*|\bвогнищ\w*|\bбагатт\w*|\bкотелок\w*|\bкопчен\w*|\bкоптил\w*|\bсмажен\w*|\bкухн\w*|\bм'ясо рибу?\b", "Pot of fish soup steaming over a campfire on a river bank", "campfire pot"),
     ("tea", "thing", r"\bтермос(?:а|у|ом|и|ів|і)?\b|\bча(?:й|ю|єм)\b|\bкав(?:а|и|у|ою)\b(?! з молоком)", "Steaming cup of tea from a thermos on a wooden pier at dawn", "steaming cup"),
@@ -314,6 +318,39 @@ TOPICS = (
 )
 # темы, которые ставятся только вручную — в столбце scene файла plan_uk.csv
 TOPICS_EXTRA = {
+    "cormorant": ("thing", "Black cormorant with a cord on its neck standing on the bow of a wooden fishing boat at night, orange glow of a fire on the river", "cormorant"),
+    "herring": ("thing", "Dense silver school of herring in dark blue sea water at night, tiny air bubbles rising among them", "school of herring"),
+    "archerfish": ("thing", "Archerfish with black bars on its silver sides just below the water surface, thin jet of water shooting up at an insect on a green leaf", "archerfish and its water jet"),
+    "golomyanka": ("thing", "Small pale translucent fish without scales, with long wide pectoral fins, in deep dark blue lake water", "translucent fish"),
+    "electriceel": ("thing", "Electric eel with a long thick dark brown body, flat head and orange throat among sunken roots in brown river water", "electric eel"),
+    "shellhook": ("thing", "Tiny ancient crescent-shaped fish hook carved from a sea shell on dark stone, macro museum photo", "shell fish hook"),
+    "oldreel": ("thing", "Simple old wooden fishing reel on a bamboo rod lying in a small wooden boat on a misty winter lake, close-up", "old wooden reel"),
+    "blacksea": ("env", "Dark blue sea under a cloudy sky seen from a high rocky shore, deep dark water", "dark sea"),
+    "bluelake": ("env", "Wide clear blue lake with a sandy shallow shore and pine forest, water turning dark blue in the depth", "clear blue lake"),
+    "spiderkite": ("thing", "Kite made of dry palm leaves flying low over turquoise sea near a small wooden canoe", "leaf kite over the sea"),
+    "pororoca": ("env", "Long brown tidal wave rolling up a very wide tropical river between green forest banks", "long river wave"),
+    "alarm": ("thing", "Old round alarm clock on a bedside table in a dark room, fishing rod leaning on the wall behind it", "alarm clock"),
+    "trunk": ("thing", "Open car trunk packed full of fishing rods, bags and buckets, forest road behind", "car trunk full of tackle"),
+    "handscale": ("thing", "Small hand fishing scale with a hook hanging above a landing net, close-up", "fishing scale"),
+    "tape": ("thing", "Measuring tape lying on wet grass beside a small landing net, close-up", "measuring tape"),
+    "sandwich": ("thing", "Homemade sandwich with sausage on a napkin on a tackle box by a lake, close-up", "sandwich"),
+    "mosquito": ("thing", "Mosquito sitting on the sleeve of a green jacket, macro photo, lake blurred behind", "mosquito"),
+    "duck": ("thing", "Wild duck with ducklings swimming past a fishing float on a calm pond", "ducks and a float"),
+    "heron": ("thing", "Grey heron standing motionless in shallow water at a reedy shore", "grey heron"),
+    "dog": ("thing", "Dog in a small wooden boat looking at the water with great interest", "dog in a boat"),
+    "phone": ("thing", "Smartphone lying on a folding fishing chair by a lake, dark screen, water drops on it", "smartphone"),
+    "campfire": ("thing", "Black pot hanging over a small campfire on a river bank at dusk", "pot over a campfire"),
+    "fryingpan": ("thing", "Empty clean frying pan on a wooden pier beside a fishing rod, close-up", "empty frying pan"),
+    "bucket": ("thing", "Empty plastic bucket on a wooden pier beside a quiet lake", "empty bucket"),
+    "backpack": ("thing", "Huge overstuffed fishing backpack with rods tied to it standing on a forest path", "huge backpack"),
+    "parcel": ("thing", "Opened cardboard parcel box full of new fishing lures on a kitchen table, close-up", "parcel with lures"),
+    "sofa": ("thing", "Fishing rod and landing net leaning on a cosy home sofa, rain on the window behind", "rod by the sofa"),
+    "garage": ("thing", "Garage shelves filled from floor to ceiling with fishing tackle, rods and boxes", "shelves full of tackle"),
+    "umbrella": ("thing", "Big green fishing umbrella on a rainy river bank with rods in front of it", "fishing umbrella"),
+    "hat": ("thing", "Old fishing hat with a few lures pinned to it lying on a wooden pier, close-up", "old fishing hat"),
+    "snowman": ("thing", "Small snowman holding a short ice-fishing rod over a hole in the ice", "snowman fishing"),
+    "calendar": ("thing", "Wall calendar with weekends circled in red beside a hanging fishing reel, no readable text", "calendar"),
+    "bobberbox": ("thing", "Wooden box full of old colourful fishing floats, close-up", "old floats"),
     "auger": ("thing", "Hand ice auger with sharp steel blades standing on a frozen lake, ice shavings around it, close-up", "ice auger"),
     "ice_top": ("env", "Frozen lake surface seen from above, thick clear ice with long white cracks", "cracked ice"),
     "icejam": ("env", "Ice jam on a river: piled broken ice floes blocking the flow between the banks", "ice floes"),
@@ -377,13 +414,421 @@ TOPICS_EXTRA = {
     "branch": ("thing", "Huge wet tree branch hooked on a fishing line at the water surface", "wet branch"),
     "picnic": ("thing", "Smoking barbecue grill and a loudspeaker on a lake shore", "barbecue"),
     "lureintree": ("thing", "Fishing lure hanging tangled on a high tree branch above the water", "lure in a tree"),
+    # приманки
+    "spinner": ("thing", "Metal spinner lure with one shiny oval blade turning around a thin wire shaft and a small treble hook, moving through clear water, close-up underwater photo", "spinner lure with a turning blade"),
+    "bladebait": ("thing", "Flat thin metal fish-shaped blade lure with two treble hooks in dark green water, close-up underwater photo", "flat metal lure"),
+    "pilker": ("thing", "Long narrow shiny metal jig lure with a treble hook sinking on its side through deep blue-green water, close-up", "long metal jig lure"),
+    "tailspinner": ("thing", "Small heavy metal teardrop-shaped lure with a tiny shiny blade spinning behind its tail in clear water, close-up", "lure with a small tail blade"),
+    "swimbait": ("thing", "Large jointed fishing lure made of four hard segments, painted like a real fish, bending in an S-shape in clear water, close-up", "jointed lure"),
+    "softcraw": ("thing", "Soft plastic crayfish-shaped fishing lure with wide claws on a jig head standing on a stony river bottom, close-up underwater photo", "soft plastic crayfish lure"),
+    "softworm": ("thing", "Soft plastic worm-shaped fishing lure lying next to a live earthworm on dark wet wood, close-up", "plastic worm lure"),
+    "mandula": ("thing", "Jointed foam fishing lure made of three bright foam cylinders with treble hooks between them, standing upright on a sandy lake bottom, close-up underwater photo", "jointed foam lure"),
+    "froglure": ("thing", "Hollow soft plastic frog-shaped fishing lure with a double hook on green lily pads at the water surface, close-up", "frog-shaped fishing lure"),
+    "streamer": ("thing", "Big colourful streamer fly of long shiny synthetic fibres on a large hook, close-up", "streamer fly"),
+    "flasher": ("thing", "Shiny metal flasher plate on a line in front of a small lure in dark blue lake water, close-up", "shiny metal plate"),
+    "foampiece": ("thing", "Small piece of yellow foam sponge on the shank of a fishing hook, macro photo", "piece of foam on a hook"),
+    # крючки, удилища, шнуры
+    "feathertreble": ("thing", "Treble fishing hook dressed with red and white feathers at the tail of a painted lure, extreme macro photo", "feathered treble hook"),
+    "rustyhook": ("thing", "Rusty brown fishing hook lying next to a clean shiny one on dark slate, extreme macro photo", "rusty hook"),
+    "offsethook": ("thing", "Offset fishing hook with a sharp Z-shaped bend near the eye and a wide gap on dark slate, extreme macro photo", "offset hook with a Z-shaped bend"),
+    "matchbox": ("thing", "Small fishing hook pressed against the brown striking side of a matchbox on a wooden pier, macro photo", "hook and matchbox"),
+    "quivertip": ("thing", "Feeder rod resting on a stand on a river bank, its thin bright quivertip bent slightly towards the water, line tight, close-up", "thin bent quivertip"),
+    "pole": ("thing", "Very long thin pole fishing rod stretched over calm canal water from a green bank", "long pole rod"),
+    "rodgrip": ("thing", "Black foam handle and cork handle of two fishing rods side by side on a wooden bench, close-up", "rod handles"),
+    "kevlar": ("thing", "Thin yellow braided aramid cord leader with a small steel snap on dark wood, extreme close-up", "yellow braided leader"),
+    "pinkline": ("thing", "Spool of thin pink fishing line on dark wood, extreme close-up", "pink fishing line"),
+    "markerline": ("thing", "Black marker pen colouring the last metre of a bright yellow braided fishing line on a wooden board, extreme close-up", "marker pen and bright line"),
+    "lureknocker": ("thing", "Heavy lead weight with steel wire loops on a thick cord beside a crankbait lure on a boat bench, close-up", "lead weight with wire loops"),
+    "dragwashers": ("thing", "Stack of round thin drag washers beside the opened spool of a fishing reel on a clean cloth, macro photo", "drag washers"),
+    "bulletfeeder": ("thing", "Bullet-shaped fishing feeder with a heavy lead nose and a wire mesh tail on a wooden board, close-up", "bullet-shaped feeder"),
+    "flatfeeder": ("thing", "Flat method feeder with a lead base, groundbait pressed on it and a small bait on a short hook link, close-up", "flat method feeder"),
+    "markerfloat": ("thing", "Long marker float with bright orange vanes standing on a calm lake surface, close-up", "marker float"),
+    "floatpaint": ("thing", "Small brush with bright red nail polish painting the tip of a fishing float, macro photo", "red float tip and brush"),
+    # лодки
+    "inflatable": ("thing", "Green inflatable rubber fishing boat with oars on a grassy lake shore close to the water", "inflatable boat"),
+    "metalboat": ("thing", "Aluminium fishing boat on a calm lake, sun glare on its metal side, side view", "metal boat"),
+    "outboard": ("thing", "Outboard motor on the stern of a small fishing boat, calm river behind it, close-up", "outboard motor"),
+    "trollingmotor": ("thing", "Electric trolling motor mounted on the bow of a fishing boat, its shaft going down into clear lake water, close-up", "electric bow motor"),
+    "downrigger": ("thing", "Downrigger winch with a heavy round lead ball on a steel cable at the side of a fishing boat, close-up", "downrigger with a lead ball"),
+    "planer": ("thing", "Small bright orange plastic planer board cutting through lake water on a tight fishing line, spray around it, close-up", "planer board"),
+    # насадки
+    "hemp": ("thing", "Bowl of dark boiled hemp seeds split open with tiny white sprouts, close-up", "hemp seeds"),
+    "makukha": ("thing", "Blocks of pressed sunflower seed cake and a handful of sunflower seeds on a wooden board, close-up", "pressed sunflower cake"),
+    "tigernut": ("thing", "Wrinkled brown tiger nuts in a small bowl, one of them on a carp hair rig, close-up", "tiger nuts"),
+    "greenmussel": ("thing", "Green-lipped mussels with bright green shell edges beside a small bowl of fine powder on a wooden table, close-up", "green-lipped mussels"),
+    # рыбы и другие обитатели, которых нет в списке SPECIES
+    "cavefish": ("thing", "Pale pinkish cave fish without eyes swimming close to a rock in dark clear cave water, side view of the whole fish", "pale fish without eyes"),
+    "blackfish": ("thing", "Small dark brown Alaska blackfish with rounded fins among moss in a shallow tundra pond, side view of the whole fish, underwater photo", "small dark fish"),
+    "stickleback": ("thing", "Three-spined stickleback with a red throat beside its nest of green plant threads on a sandy bottom, side view, underwater macro photo", "stickleback and its nest"),
+    "clownfish": ("thing", "Orange clownfish with white bands among the tentacles of a sea anemone, side view, underwater photo", "clownfish"),
+    "sunfish": ("thing", "Pumpkinseed sunfish with a short deep body, orange belly and wavy blue lines on the cheek among green water plants, side view of the whole fish", "sunfish"),
+    "arcticchar": ("thing", "Arctic char with a dark green back, pale spots and a bright orange-red belly in clear cold lake water, side view of the whole fish, underwater photo", "arctic char"),
+    "gurnard": ("thing", "Red gurnard resting on a sandy sea bottom on its finger-like lower fin rays, wide blue-edged pectoral fins spread, side view of the whole fish, underwater photo", "gurnard on its fin rays"),
+    "grunion": ("thing", "Many slim silver fish wriggling on wet beach sand at night at the edge of sea waves, moonlight", "silver fish on the beach"),
+    "seacatfish": ("thing", "Dark brown sea catfish with thin barbels searching a sandy sea bottom, side view of the whole fish, underwater photo", "sea catfish"),
+    "glowingfish": ("thing", "Whole sea fish on a plate in a dark kitchen, faint pale green glow on its skin", "faint glow on the fish"),
+    "salmoneggs": ("thing", "Large bright orange salmon eggs among small pebbles on a river bottom, macro underwater photo", "orange salmon eggs"),
+    "mayfly": ("thing", "Mayfly sitting on the water surface, macro photo with ripples", "mayfly"),
+    "caddis": ("thing", "Caddisfly larva in a small case built of sand grains and tiny twigs on a stony stream bottom, underwater macro photo", "caddis larva in its case"),
+    "zebramussel": ("thing", "Cluster of small striped zebra mussels on a stone under water, close-up", "zebra mussels"),
+    "pillar": ("act", "Side view of a whole {fish} standing in calm green water behind a concrete bridge pillar on a river bottom, the current swirling around the pillar", "fish beside the bridge pillar"),
+    "guard": ("act", "Side view of a whole {fish} guarding its nest of tiny pale eggs on a clear river bottom, fins spread", "fish guarding its nest"),
+    "brightbait": ("act", "Side view of a whole {fish} above a dark lake bottom in front of a single small bright pink bait ball hanging in the water", "fish and the bright bait ball"),
+    "breadrise": ("act", "Side view of a whole {fish} at the calm water surface opening its mouth at a floating piece of bread crust", "fish taking the bread crust"),
+    "surfacefeed": ("act", "Side view of a whole {fish} just under the water surface taking a small insect from above, rings on the water", "fish taking an insect at the surface"),
+    # снаряжение
+    "waders": ("thing", "Green chest waders hanging on a wooden fence by a mountain river, water drops on the fabric, close-up", "waders"),
+    "wadingboots": ("thing", "Wading boots with thick felt soles on wet river stones, close-up", "felt boot soles"),
+    "carpmat": ("thing", "Soft padded green carp mat lying on grass at a lake shore, water drops on it, close-up", "padded carp mat"),
+    "vaseline": ("thing", "Small open jar of petroleum jelly beside a pair of warm gloves on clear ice, close-up", "open jar and gloves"),
+    "claywash": ("thing", "Hands rubbed with wet grey clay over shallow clear water, close-up, face not visible", "clay on hands"),
+    "iceclaws": ("thing", "Pair of orange ice safety picks with short metal spikes joined by a cord lying on clear ice, close-up", "ice safety picks"),
+    "icechisel": ("thing", "Heavy iron ice chisel with a long wooden handle standing on thin clear ice, fresh chips of ice around its tip, close-up", "ice chisel"),
+    "iceskimmer": ("thing", "Metal ice skimmer scoop with holes and a wooden handle lifting ice slush out of a fishing hole, close-up", "ice skimmer"),
+    "greenled": ("thing", "Glowing green underwater fishing light hanging in dark night water, cloud of tiny plankton around it", "green underwater light"),
+    "stonesplash": ("thing", "Splash and rings from a small stone thrown into a calm lake, pile of pebbles on the shore in front, close-up", "splash and rings on the water"),
+    # вода и свет
+    "snell": ("env", "Underwater view straight up: one bright round window of sky on the dark mirror-like water surface, shore trees bent around its edge", "bright round window of sky"),
+    "holeview": ("env", "Underwater view looking up at one bright round hole in a dark ice ceiling, beam of light falling through it into dark winter water", "bright hole in the ice"),
+    "ripples": ("env", "Fine wind ripples covering the whole surface of a lake, low sun glittering on them, close-up at water level", "ripples"),
+    # уточнения: предмет, о котором пост, а не похожий на него
+    "evagrip": ("thing", "Black foam handle of a spinning rod with a metal reel seat on a wooden bench, close-up", "black foam rod handle"),
+    "corkgrip": ("thing", "Cork handle of a fishing rod lying on river stones, cork grain in sharp focus, macro photo", "cork handle"),
+    "reelseat": ("thing", "Metal reel seat on the handle of a spinning rod, screw thread and lock ring in sharp focus, macro photo", "reel seat"),
+    "blacklure": ("thing", "Black fishing lure hanging on a line against a pale evening sky above a lake, dark outline, close-up", "black lure"),
+    "redlure": ("thing", "Bright red fishing lure in dark green water, light from above, close-up underwater photo", "red lure"),
+    "darksoft": ("thing", "Dark translucent soft plastic fishing lures on a wet stone in bright sunlight, close-up", "dark soft lures"),
+    "winterspoon": ("thing", "Small narrow silver ice-fishing spoon with a tiny hook hanging on a thin line in dark cold water, close-up underwater photo", "small silver spoon"),
+    "icebox": ("thing", "Wooden box of an ice angler standing on snow-covered lake ice beside a drilled hole, close-up", "fishing box on the ice"),
+    "superglue": ("thing", "Small tube of clear glue beside a tight fishing knot on dark wood, macro photo", "tube of glue and a knot"),
+    "lipbalm": ("thing", "Small white lip balm stick beside a fishing rod with ice on its guide rings, close-up", "lip balm stick"),
+    "linespray": ("thing", "Small spray bottle beside a fishing reel with braided line on a snowy wooden bench, close-up", "spray bottle"),
+    "scentspray": ("thing", "Small spray bottle beside wet shiny soft plastic fishing lures on a boat bench, close-up", "spray bottle and lures"),
+    "soap": ("thing", "Bar of soap and a small towel beside a bucket of clean water on a wooden pier by a lake, close-up", "bar of soap"),
+    "shrimp": ("thing", "Small pink shrimps and a bowl of fine pink shrimp meal on a wooden board, close-up", "pink shrimps"),
+    "leech": ("thing", "Dark brown leech stretched on a wet stone under clear water, macro photo", "leech"),
+    "toad": ("thing", "Brown warty toad sitting on wet grass at the edge of a pond at dusk, close-up", "toad"),
+    "cirrus": ("env", "Thin white feathery cirrus clouds high in a deep blue sky over a calm lake", "thin feathery clouds"),
+    "strider": ("env", "Water strider standing on the smooth surface of a quiet pond, tiny dimples under its legs, macro photo", "water strider"),
+    "pellets": ("thing", "Small brown fish pellets of different sizes spilling from a metal scoop onto dark wood, close-up", "brown pellets"),
+    "anchor": ("thing", "Small metal anchor and a coil of rope on the bow of a fishing boat, close-up", "anchor and rope"),
+    "tyre": ("env", "Old car tyre lying on a flat sandy lake bottom, thin green algae on it, underwater view", "old tyre"),
+    # праздники
+    "newyear": ("env", "Small fir tree with warm lights on a snowy lake shore at dusk, fishing rod leaning on a wooden bench beside it, frozen lake behind", "small fir tree with lights"),
+    "fisherday": ("env", "Bright summer sunrise over a calm lake, two fishing rods on a wooden pier, light mist on the water", "sunrise and fishing rods"),
 }
 # здесь рыба рядом выглядела бы нелепо или закрыла бы главное
-_NO_FISH = {"pressure", "cold", "chem", "front", "dam", "citylight", "train", "ship", "cows", "powerplant", "gulls", "mirage", "bridge", "magnet"}
+_NO_FISH = {"cirrus", "strider", "pressure", "cold", "chem", "front", "dam", "citylight", "train", "ship", "cows", "powerplant", "gulls", "mirage", "bridge", "magnet", "newyear", "fisherday"}
 # вид над водой: рыбу рисуем в нижней половине кадра и только если о ней сам пост (названа в заголовке)
 _ABOVE = {"snow", "frost", "storm", "fog", "rain", "rainbow_oil", "flood", "wind", "eclipse", "calm", "cloud", "moon", "night", "dawn", "heat", "autumn", "spring", "reeds",
           "bloom", "clay", "whirl", "rapids", "current", "angler", "water", "ice_top", "icejam", "spring_ice", "shuga", "reeds_ice", "foam", "dew", "ash", "smoke", "bioglow",
-          "beaver", "peat", "dust", "rustwater", "overhang", "cliff", "oxbow", "limestone", "ice_hole", "shade"}
+          "beaver", "peat", "dust", "rustwater", "overhang", "cliff", "oxbow", "limestone", "ice_hole", "shade", "ripples"}
+# Другие варианты картинки для каждой частой темы, чтобы в ленте не повторялось одно и то же. Строка — вариант первой фразы;
+# пара (фраза, что должно быть видно) — если главное в кадре называется иначе. Какой вариант брать, решает vary().
+ALT_LEADS = {
+    # снасти и приманки
+    "rod": ("Two spinning rods leaning on a big driftwood log on a river bank, close-up of the cork handles and rod blanks", "Fishing rod resting on a metal rod holder above calm water, thin rod tip in sharp focus", "Bundle of slim carbon fishing rods on a wet wooden pier, water drops on the dark blanks, close-up"),
+    "rodgrip": ("Two fishing rod handles on wet grass, one of pale cork and one of black foam, close-up",),
+    "evagrip": (("Black foam grip of a fishing rod lying on river stones, water drops on the smooth foam, macro photo", "black foam grip"),),
+    "corkgrip": ("Pale cork handle of a fishing rod and a few round cork rings on a wooden workbench, close-up",),
+    "blacklure": (("Black crankbait lure near the water surface seen from below against a dim night sky, close-up underwater photo", "dark outline of the lure"),),
+    "redlure": ("Three bright red fishing lures of different shapes on a wet dark stone, close-up",),
+    "winterspoon": ("Small silver ice-fishing spoon with a tiny hook lying on snow beside a hole, close-up",),
+    "cirrus": ("Long wispy strands of white cloud high in the blue sky, their reflection in a quiet river",),
+    "strider": ("Several water striders on a calm river surface among floating leaves, close-up",),
+    "pellets": ("Handful of brown fishing pellets above a bucket, close-up, face not visible", "Wet brown pellets slowly crumbling on a lake bottom, fine particles around them, close-up underwater photo"),
+    "anchor": (("Anchor rope going down from the bow of a small boat into dark river water, close-up", "anchor rope"),),
+    "soap": ("Bar of soap in a tin dish beside a bucket of water on river grass, close-up",),
+    "fruit": (("Halved ripe strawberries and pineapple pieces beside a jar of round carp baits on a wooden pier, close-up", "strawberries and pineapple"),),
+    "mirage": ("Hot summer reservoir, far shore and trees hanging in shimmering air above the water line",),
+    "quivertip": (("Row of thin feeder rod tips with bright orange and green ends on a wooden board, close-up", "bright rod tips"), ("Bright white quivertip of a feeder rod against dark river water, macro photo", "bright quivertip")),
+    "softlure": ("Row of colourful soft plastic fishing lures laid out on wet dark stones, close-up", "Soft plastic fish-shaped lure on a jig head lying on a sandy river bottom, close-up underwater photo", "Soft plastic lure with a thin curly tail on a jig head hanging above the water, water drops on it, close-up"),
+    "aroma": (("Drop of liquid fishing bait flavour falling from a pipette onto round bait balls, macro photo", "falling drop of liquid"), ("Open jar of glossy liquid bait dip with fishing baits in it on a wet wooden pier, close-up", "jar of liquid bait dip"), ("Row of small brown bottles with fishing bait liquids on a shelf in a fishing hut, close-up", "small bottles of bait liquid")),
+    "sonar": ("Fish finder screen mounted at the bow of a small boat at dawn, coloured bands of the lake bottom on the display", "Close-up of a fish finder display with a sharp drop of the bottom line, water drops on the screen", "Fish finder on a boat console at dusk, bright arches on the screen, dark water behind"),
+    "reel": ("Spinning fishing reel on a rod lying on wet river stones, close-up of the spool and bail", "Opened spinning reel with metal gears and bearings on a wooden workbench, close-up", "Black spinning reel on a wooden boat bench, handle and spool in sharp focus, close-up"),
+    "wobbler": ("Several painted crankbait lures with clear plastic lips in a row on a wooden pier, close-up", "Slim minnow crankbait lure hanging on a line above the water surface, water drops falling from it, close-up", "Round-bodied crankbait with a long clear lip diving to a stony bottom, close-up underwater photo"),
+    "groundbait": ("Hands in rubber gloves squeezing a ball of moist crumbly groundbait over a bucket, close-up, face not visible", "Cloud of groundbait crumbs spreading and sinking in green water, close-up underwater photo", "Round sieve with fine moist groundbait falling into a bucket on a river bank, close-up"),
+    "hook": ("Several sharp steel fishing hooks of different sizes on dark slate, extreme macro photo", "Single fishing hook with a water drop hanging from its point, extreme macro photo, blurred green background", "Dark matt carp hook on a wet stone, point in sharp focus, extreme macro photo"),
+    "offsethook": ("Two offset worm hooks of different sizes on wet dark wood, extreme macro photo",),
+    "boat": ("Wooden rowing boat tied to a small pier on a misty lake", "Fishing boat with an outboard motor moored at a reedy shore", "Small fishing boat anchored on a quiet lake at sunrise, side view"),
+    "inflatable": ("Grey inflatable boat pulled up on a reedy shore, water drops on its round side tube, close-up",),
+    "metalboat": ("Bow of an aluminium fishing boat above clear lake water, small waves at the metal side, close-up",),
+    "outboard": ("Black outboard motor tilted up out of the water on a small boat, water drops on the propeller, close-up", "Outboard motor pushing a small fishing boat, white foam behind the stern"),
+    "trollingmotor": ("Small electric boat motor holding a fishing boat in place on a calm lake, close-up of the motor head",),
+    "braid": ("Loose coils of green braided fishing line on wet dark wood, woven texture in extreme close-up", "Braided fishing line running through a rod guide with tiny water drops on it, macro photo", "Two spools of braided fishing line, yellow and dark green, on a boat bench, close-up"),
+    "spoon": ("Three metal spoon lures of different colours on a mossy stone, close-up", "Silver spoon lure flashing in a sunbeam in green water, close-up underwater photo"),
+    "spinner": ("Three spinner lures with silver and brass oval blades on a wet dark stone, close-up", "Spinner lure with a silver blade hanging on a line above the water, water drops on the metal, close-up"),
+    "lure": (("Several colourful fishing lures hanging in a row above a wooden boat bench, close-up", "fishing lures"), "Silver fishing lure on a line in dark green water, light from above, close-up"),
+    "rig": ("Fishing rig with a hook, a swivel and a sinker lying on wet river pebbles, close-up", "Fishing rig hanging in clear water near the bottom, hook and sinker visible, underwater photo", ("Several ready fishing rigs wound on foam holders in an open box, close-up", "fishing rigs")),
+    "guides": ("Row of rod guide rings along a rod blank seen from the handle to the tip, macro photo", "Thin fishing line and water drops in a ceramic rod guide ring, extreme close-up"),
+    "line": ("Clear monofilament fishing line stretched tight with water drops along it, macro photo", "Two spools of clear monofilament fishing line on a wooden boat bench, close-up"),
+    "boilie": ("Round carp boilies of different colours scattered on wet grass by a lake, close-up", "Single round boilie on a carp hair rig lying on a lake bottom, close-up underwater photo"),
+    "sinker": ("Heavy metal fishing sinker lying on a sandy river bottom in a light cloud of silt, underwater photo", "Handful of round and pear-shaped fishing sinkers in an open metal box, close-up"),
+    "leader": ("Coiled steel wire leader with a snap on a wooden board, extreme close-up", "Thin steel wire leader in front of a metal lure in clear water, close-up"),
+    "fluoro": ("Almost invisible fluorocarbon fishing line under water with a small bright hook at its end, close-up", "Transparent fluorocarbon line coiled on a dark stone, macro photo"),
+    "knot": ("Wet neat fishing knot being pulled tight, extreme macro photo", "Tight fishing knot joining two lines on a dark background, extreme macro photo"),
+    "baitcaster": ("Low-profile baitcasting reel lying on a wet boat deck, close-up", "Baitcasting reel with braided line and drops of water, side close-up"),
+    "drag": ("Hand turning the drag knob of a spinning reel, extreme close-up, face not visible",),
+    "dragwashers": ("Opened front drag of a fishing reel, thin round washers laid out in a row on dark wood, macro photo", "Round dark carbon drag washers on a fingertip above an opened reel spool, macro photo"),
+    "feederbasket": ("Open wire feeder basket packed with moist groundbait lying on a wet towel beside a feeder rod, close-up", "Wire feeder basket sinking in green water, crumbs of groundbait falling out of it, close-up underwater photo"),
+    "bulletfeeder": ("Three bullet-shaped feeders with heavy metal noses on wet river stones, close-up",),
+    "flatfeeder": ("Flat method feeder lying on a river bottom, groundbait crumbling around a small bait, close-up underwater photo",),
+    "topwater": ("Red-and-white popper lure lying on calm water at sunrise, rings around it, close-up", "Popper lure throwing drops of water from its cupped face, close-up at water level"),
+    "fly": (("Row of small hand-tied fishing flies in an open wooden box, close-up", "artificial flies"), ("Tiny dry fly standing on the water surface, macro photo", "dry fly")),
+    "streamer": ("Pike streamer fly of white and green fibres moving in clear water, close-up underwater photo",),
+    "flyline": (("Loop of bright fly line unrolling in the air above a mountain river", "loop of fly line"), ("Coils of yellow fly line on the surface of a clear stream, close-up", "yellow fly line")),
+    "hooklength": (("Several ready hook links with small hooks wound on a foam holder, close-up", "hook links"), "Small hook on a thin transparent leader hanging in clear water, close-up"),
+    "shockleader": ("Thick transparent leader and thin green braid side by side on a wooden board, extreme close-up", ("Long neat knot between a thick leader and a thin braided line passing a rod guide, macro photo", "knot and thick leader")),
+    "tungstenjig": (("Three tiny tungsten ice jigs of different colours on a piece of ice, macro photo", "tiny jigs"), "Tiny golden ice-fishing jig hanging on a thin line in dark water, macro photo"),
+    "float": (("Three colourful fishing floats on a wet wooden board, close-up", "fishing floats"), ("Thin orange float tip standing in dark calm water, macro photo", "float tip")),
+    "balancer": ("Ice-fishing balancer lure lying on snow beside a hole, close-up",),
+    "splitring": ("Several small steel split rings on dark slate, extreme macro photo",),
+    "propeller": ("Stainless steel boat propeller above the water, drops falling from its blades, close-up", "Small boat propeller turning in clear green water, close-up"),
+    "battery": ("Two marine batteries with thick red and black cables in a boat hatch, close-up", ("Fuse box and cables under the console of a fishing boat, close-up", "boat wiring")),
+    "net": ("Landing net leaning on a wooden pier, water drops on the mesh, close-up", "Empty landing net held over calm lake water, close-up"),
+    # насадки и прикормки
+    "grain": (("Steaming pot of boiled wheat and corn for fishing bait on a river bank, close-up", "boiled grain"), ("Handful of boiled hemp seeds and peas above a bucket, close-up", "boiled seeds")),
+    "hemp": ("Handful of dark shiny hemp seeds above a bucket of groundbait, close-up", "Pan of roasted hemp seeds on a wooden table, thin smoke above it, close-up"),
+    "bloodworm": ("Pinch of bright red bloodworm larvae on wet newspaper, macro photo", ("Red bloodworm larva wriggling on dark lake mud, macro underwater photo", "red bloodworm")),
+    "sweet": (("Jar of thick dark beet molasses with a wooden spoon beside groundbait, close-up", "dark molasses"), "Thick syrup dripping from a spoon onto corn bait, macro photo"),
+    "protein": (("Bowl of brown fish meal with eggs and a wooden spoon for making carp baits, close-up", "bowl of fish meal"), ("Hands rolling small round dough balls for carp bait on a wooden board, close-up, face not visible", "round dough balls")),
+    "corn": (("Open can of sweet corn beside a fishing hook on a wooden pier, close-up", "sweet corn"), ("Swollen fermented corn kernels in a jar of cloudy water, close-up", "corn in a jar")),
+    "pva": (("Water-soluble mesh stick with pellets beside a carp rig on wet grass, close-up", "mesh bait stick"), ("Small transparent dissolving bag with bait crumbs sinking in green water, close-up underwater photo", "dissolving bait bag")),
+    "spice": (("Cloves of garlic and red chilli peppers beside a bowl of round carp baits, close-up", "garlic and chilli"), ("Small heaps of ground spices on a wooden board beside groundbait, close-up", "ground spices")),
+    "salt": (("Hand throwing coarse salt into a bucket of boiled corn, close-up, face not visible", "coarse salt"), ("Large grey salt crystals on dark wood, macro photo", "salt crystals")),
+    "oil": (("Drops of golden fish oil floating on water, macro photo", "drops of oil"), "Golden oil soaking into brown fishing pellets, close-up"),
+    "dye": (("Fluorescent pink and yellow carp baits glowing on a dark lake bottom, close-up underwater photo", "fluorescent baits"), ("Cloud of bright yellow dye spreading around a round bait in clear water, close-up", "cloud of colour")),
+    "worm": ("Open tin can with earthworms and dark soil on a wooden pier, close-up",),
+    "mollusc": (("Large freshwater mussel half buried in river sand, close-up underwater photo", "mussel"), ("Pond snails on green water plants, close-up underwater photo", "snails")),
+    "greenmussel": ("Open green-lipped mussel shells and round carp baits on a wooden board, close-up",),
+    "crayfish": ("Crayfish hiding under a stone, claws forward, underwater close-up",),
+    "insect": (("Green beetle that has fallen from a branch floating on calm river water, macro photo", "beetle on the water"), ("Caddisfly resting on a wet stone by a stream, macro photo", "caddisfly")),
+    "mayfly": (("Cloud of mayflies above a river at sunset, close-up", "mayflies"), "Mayfly with long tail threads on a reed stem above the water, macro photo"),
+    # лёд и зима
+    "ice": ("Underwater view of a lake under thick ice, pale blue light coming through cracks and air bubbles frozen in the ice", "Dark winter water under a solid white ice ceiling, faint light from one side, underwater view", "Underwater view of a frozen river, lower side of thick ice above and a sandy bottom in dim blue light", "Underwater view along the lower side of clear ice with frozen leaves and white bubbles in it, green dim water below", "Reeds standing in dark winter water under a sheet of ice, dim daylight through the ice, underwater view"),
+    "ice_hole": ("Fresh round fishing hole in clear ice, slush beside it, dark water inside, view from above", ("Row of drilled holes in the snow-covered ice of a lake on a frosty morning", "ice holes")),
+    "ice_top": ("Smooth dark ice of a frozen lake with a long crack and a little snow, view from above", "Clear lake ice with white air bubbles and thin cracks, close-up from above"),
+    "spring_ice": (("Rotten grey spring ice breaking away from a lake shore, open water beside it", "breaking spring ice"),),
+    "snow": ("Heavy snowfall over a dark river, white banks and bare trees",),
+    "frost": ("Frozen grass and thin ice along a river bank on a frosty dawn, steam over the water",),
+    # погода и небо
+    "wind": (("Wind-driven ripples and foam lines on a grey lake, reeds bending to one side", "ripples on the water"), ("Rough water hitting a stony lake shore on a windy day, spray in the air", "rough water and spray"), "Short steep waves on a wide reservoir under fast clouds, white crests"),
+    "ripples": ("Light breeze ripples running over a dark lake surface, view from the shore",),
+    "rain": ("Rain falling on a river, circles from drops all over the water, wet reeds in front", "Rain falling on a lake, wet wooden pier in the foreground, grey sky"),
+    "storm": (("Black storm clouds rolling over a wide river, first gusts of wind on the water", "storm clouds"), "Distant lightning behind a dark forest lake at dusk"),
+    "cloud": (("Grey overcast sky above a wide calm river", "overcast sky"), ("Shadow of a large cloud moving over a bright lake", "cloud shadow on the water")),
+    "fog": ("River bank disappearing in white morning fog, still water in front", ("Thin mist curling over dark lake water at sunrise", "mist over the water")),
+    "moon": ("Full moon rising over a dark forest lake, silver light on small waves", ("Half moon above a quiet river at night, thin mist over the water", "moon")),
+    "night": (("Dark lake at night under a starry sky, black shore line", "starry night sky"), "Fishing pier at night, black water, stars above the forest"),
+    "heat": ("Dry cracked shore of a shallow lake under a hot white sun", "Hot air shimmering over a glittering summer lake at noon under a blazing sun, yellow dry grass on the shore"),
+    "pressure": ("Old brass barometer lying on a fishing box by a lake, needle in sharp focus, grey clouds above",),
+    "cold": ("Small thermometer hanging on a string in clear lake water, close-up",),
+    "magnet": ("Compass lying on a boat bench, needle in sharp focus, lake behind, close-up", ("Night sky with green aurora over a dark sea", "green aurora")),
+    "autumn": (("Misty autumn lake with orange and red trees reflected in the water", "autumn trees"), "Golden autumn leaves drifting past a wooden pier on a slow river"),
+    "spring": (("Spring river with yellow willow catkins above the water", "willow catkins"), ("Last snow on a river bank, dark open water and first green grass", "last snow and green grass")),
+    "calm": (("Glass-smooth evening lake reflecting trees and sky, one small ring on the water", "smooth water"), ("Water strider standing on the smooth surface of a quiet pond, close-up", "smooth water surface")),
+    "light": ("Underwater view of a lake near the surface, shafts of sunlight slanting down through green water", ("Net of sunlight patterns moving over a sandy lake bottom, underwater view", "sunlight patterns")),
+    "snell": ("Underwater view upwards from the bottom of a lake: round bright circle of sky on the surface, everything around it dark green",),
+    "shade": (("Shade of a big willow on a sunny river surface, sharp border between light and shadow", "border of shadow"),),
+    "holeview": ("Round shining ice hole seen from below in dark water, thin rays of light around it",),
+    # водоём и дно
+    "current": ("Fast smooth river current bending around a lone boulder", "Wide river from a low bank, stream lines and small eddies on the surface", "Clear river current pulling long green water plants, view from the bank"),
+    "weeds": ("Long ribbon-like water plants waving in the current, sun rays from above, underwater view", ("Edge of a thick underwater weed bed next to open clear water, underwater view", "weed bed"), ("Round lily leaves on the water surface seen from below, stems going down into green water, underwater view", "lily leaves and stems")),
+    "deep": (("Steep underwater drop-off, stones on the edge and dark blue depth below", "steep drop-off"), ("Dark river hole seen from its edge, dim greenish light from above, underwater view", "dark river hole")),
+    "mud": ("Dark silty lake bottom with old leaves and thin trails on the mud, underwater view", ("Cloud of fine silt rising from a muddy river bottom, underwater view", "cloud of silt")),
+    "thermo": (("Underwater view of a lake: sunlit green water above, a hazy boundary and cold dark blue water below", "boundary between green and dark blue water"), "Side view of deep lake water where warm light water sharply turns into dark cold water, two layers, underwater photo"),
+    "rocks": ("Round boulders covered with short green algae in a clear river, underwater view", ("Stony river bottom with one big rock breaking the current, underwater view", "big rock")),
+    "turbid": (("Cloudy yellow-brown river water after rain, thin light from above, underwater view", "cloudy brown water"), ("Clouds of clay drifting through greenish river water, underwater view, low visibility", "clouds of clay")),
+    "whirl": (("Two river currents meeting behind a headland, slow eddies turning on the surface", "eddies"), ("Eddy behind a big rock in a river, foam circling on the water", "eddy")),
+    "snag": (("Fallen tree with bare branches lying on a river bottom, greenish water, underwater view", "sunken tree"), ("Tangle of old roots and logs on a dark lake bottom, underwater view", "sunken logs")),
+    "rapids": (("Shallow stony river riffle with sparkling broken water", "sparkling riffle"), ("Small waterfall falling into a deep green river pool, foam below", "waterfall")),
+    "dam": (("Open gates of a river dam, foaming water below, spray in the air", "dam gates"), "Long concrete dam seen from the river below, white water at its foot"),
+    "spring_water": ("Cold spring bubbling up through white sand on a river bottom, underwater view", "Clear spring water welling up between stones under water and moving grains of sand, close-up"),
+    "bloom": (("Thick green algae film on lake water near the shore, close-up", "green algae film"), ("Green lake water with streaks of algae along a reedy shore, view from above", "green algae")),
+    "shallow": ("Warm clear shallow water over pale sand with small shells, underwater view", "Shallow bay of a lake, sunlit bottom with short grass, underwater view"),
+    "bubbles": ("Chain of silver air bubbles rising from a dark lake bottom, underwater view", "Fine air bubbles spreading below a rippled water surface, underwater view looking up"),
+    "sand": (("Low sand ridges made by the current on a river bottom, underwater view", "sand ridges"), ("Pale sandy bottom with sun patterns and a few shells, underwater view", "sandy bottom")),
+    "peat": ("Dark brown bog lake with floating moss along its edge and thin pines behind", ("Glass of tea-coloured lake water held above a dark forest lake, close-up", "tea-coloured water")),
+    "bridge": ("River swirling around a wide concrete bridge pier, view from the bank", ("Old stone bridge pillars in a calm river, their shadows on the water", "bridge pillars")),
+    "plankton": (("Several transparent water fleas in green water, macro photo", "water fleas"), ("Tiny zooplankton drifting in a beam of light in dark water, macro underwater photo", "plankton in the light")),
+    "clear": ("Clear lake water with every stone visible on the bottom, underwater view", ("Transparent blue-green river water over pale stones, underwater view", "transparent water")),
+    "flood": (("Flooded river meadow in spring, trees standing in brown water", "flooded meadow"), ("Swollen brown river carrying branches past flooded bushes", "swollen river")),
+    "halocline": (("River water mixing with salty sea water, blurred shimmering streaks, underwater view", "shimmering streaks"),),
+    "clay": ("High yellow clay river bank with fresh slides above brown water",),
+    "overhang": ("Willow branches touching the surface of a calm river, view from the water",),
+    "reeds": ("Edge of a reed bed and open water in evening light",),
+    "front": (("Two rivers joining: clear green water beside muddy brown water, sharp border, view from a high bank", "border between clear and muddy water"),),
+    "lamp": (("Beam of a headlamp falling on dark lake water and reeds at night", "beam of light"), ("Fishing lantern glowing on a pebble shore at night", "lantern")),
+    "clothes": (("Warm fishing jacket with drops of water rolling off the fabric, macro photo", "wet jacket fabric"), ("Rubber boots standing on a wet wooden pier by a lake, close-up", "rubber boots")),
+    "dawn": (("Red sun rising behind a misty river, black reeds in front", "rising sun"),),
+    "frog": ("Two green frogs on a mossy log at the edge of a pond, close-up",),
+    "ash": (("Grey ash and burnt pine needles floating on lake water, close-up", "grey ash on the water"),),
+    "gulls": ("Flock of seagulls circling low over a wide river, one bird touching the water",),
+    "glowstick": (("Tiny green light of a glow stick on a rod tip against a dark night lake", "green light on the rod tip"),),
+    "sponge": ("Bright green freshwater sponge on a stone under water, tiny pores visible, macro photo",),
+    "tuna": ("Several tuna speeding through sunlit blue sea water, side view",),
+    "shark": ("Shark swimming slowly above a sandy sea bottom, side view of the whole body, blue light from above",),
+    "bioglow": ("Small waves glowing blue on a dark sea shore at night",),
+    "livebait": ("Several small silver fish in a clear glass jar on a wooden pier, close-up",),
+    "icetent": ("Winter fishing tent glowing from inside at dusk on a frozen lake", "Orange cube-shaped winter tent on lake ice, snow drifts around it, sunny frosty day"),
+    "maggot": ("Handful of white maggots with sawdust above an open bait box, macro photo",),
+    "snakehead": ("Snakehead fish with a long dark spotted body among green water plants, wide flat head, side view of the whole fish, underwater photo",),
+    "tenkara": ("Slim telescopic fishing rod with a thin line tied straight to its tip, no reel, stones of a mountain stream behind, close-up",),
+    "kwok": ("Carved curved wooden stick lying on the edge of a boat above dark river water, close-up",),
+    "glasses": ("Polarized sunglasses lying on a tackle box, lake reflected in the lenses, close-up",),
+    "foamfish": ("Three foam-rubber fish-shaped lures of different colours on a wooden board, close-up",),
+    "dew": ("Spider web with dew drops between reeds at sunrise, close-up",),
+    "rainbow_oil": (("Rainbow oil film spreading on dark river water beside reeds, close-up", "oil film on the water"),),
+    "pole": ("Several long pole rods lying on rollers on a canal bank, close-up of their thin tips",),
+    "zebramussel": ("Zebra mussels covering a sunken branch in clear lake water, close-up underwater photo", "Old metal anchor overgrown with small striped zebra mussels on a lake bottom, close-up underwater photo"),
+    "flounder": ("Flounder half hidden in sand, two raised eyes and the outline of its flat body visible, underwater photo",),
+    "beaver": (("Beaver lodge of sticks on a quiet forest pond, gnawed tree trunk in front", "beaver lodge"), "Fresh beaver dam with water running over the branches, green forest behind"),
+    "oxbow": (("Old river bend cut off from the river, green duckweed and lilies on still water", "lilies on still water"),),
+    "tipup": ("Row of ice-fishing tip-ups with red flags on a snowy lake, one flag raised",),
+    "citylight": ("Orange street lamps reflected in a dark city river, bridge with lights behind",),
+    "waders": ("Fishing waders and wading boots on river stones after fishing, water drops on the fabric, close-up",),
+    # рыба: {fish} — вид из поста
+    "fishany": ("Side view of a whole {fish} above a stony bottom in clear water", "Side view of a whole {fish} near green water plants in soft daylight", "Side view of a whole {fish} in quiet river water, sunlight from above on its back"),
+    "strike": ("Side view of a whole {fish} attacking near the water surface, swirling water around it", "Side view of a whole {fish} speeding out of green water plants with its mouth open", "Side view of a whole {fish} chasing prey above a stony bottom, swirl of water behind its tail"),
+    "school": (("Several {fish} swimming in one direction over a sandy bottom, side view, the nearest fish whole and large in the frame", "the nearest fish and its school"), "Several {fish} below the water surface in sunlight, side view, the nearest fish whole and sharp, the others behind it"),
+    "eye": ("Extreme close-up of the eye and cheek of a {fish}, side view", "Side view of the head of a {fish} in dim greenish water, light reflecting in its eye"),
+    "scales": ("Close side view of the middle of the body of a {fish}, skin pattern and scales in very sharp detail", "Side view of a whole {fish} in a sunbeam, light shining on its scales"),
+    "nose": ("Close side view of the head of a {fish} just above a sandy bottom, small cloud of silt near its nostrils", "Close side view of the head of a {fish} near a small piece of bait on the bottom, nostrils clearly visible"),
+    "mouth": ("Close side view of the head of a {fish} sucking in a small piece of food, mouth wide open", "Close view of the head of a {fish} with its mouth open, lips and jaws in sharp focus"),
+    "gills": ("Close side view of the head of a {fish}, gill cover open wide, red gill filaments in sharp focus", "Extreme close-up of the gill cover of a {fish}, thin red edge of the gills visible"),
+    "fins": (("Side view of a whole {fish} holding still in the current, every fin clearly visible", "every fin"), "Side view of a whole {fish} turning in clear water, tail and fins spread"),
+    "lateral": ("Close side view of the middle of the body of a {fish}, the dotted lateral line in very sharp focus", "Side view of a whole {fish} in clear current, its lateral line visible from the gill cover to the tail"),
+    "ears": (("Side view of a whole {fish} in dark water, rings of sound waves on the water surface above it", "rings on the water"), "Side view of a whole {fish} near the bottom, circular ripples spreading through the water from one side"),
+    "bladder": (("Side view of a whole {fish} standing still halfway between the bottom and the surface, sunlight from above", "fish standing still above the bottom"), ("Side view of a whole {fish} floating motionless beside a steep underwater slope", "motionless fish")),
+    "feed": ("Side view of a whole {fish} picking food from a sandy bottom, head down", "Side view of a whole {fish} searching for food among stones and weeds on the bottom, head down"),
+    "sleep": ("Side view of a whole {fish} lying still beside a sunken branch on the bottom, dim light", "Side view of a whole {fish} resting motionless in a quiet hollow of the lake bottom, dark cold water"),
+    "fight": ("A hooked {fish} turning at the water surface near a boat, splashes, tight fishing line", "A {fish} pulled up to the water surface on a tight fishing line, head above the water, drops flying"),
+    "jump": ("A {fish} leaping above a calm river, water drops around it, splash below",),
+    "migrate": ("Side view of a whole {fish} swimming upstream over a stony river bed in fast clear water",),
+    "electro": ("Side view of a whole {fish} at the dark river bottom at night, faint blue glowing lines around its head",),
+    "whiskers": ("Extreme close-up of the barbels at the mouth of a {fish}, side view",),
+    "pillar": ("Side view of a whole {fish} resting at the foot of a stone bridge pier in dark green river water, soft light from above",),
+    "guard": ("Side view of a whole {fish} hovering just above a shallow pit with tiny pale eggs on a clear stony bottom",),
+    "brightbait": ("Side view of a whole {fish} swimming up to a small bright yellow bait ball just above a sandy bottom in clear water",),
+    "breadrise": ("Side view of a whole {fish} rising through green water to a bread crust floating on the surface, rings on the water",),
+    "surfacefeed": ("Side view of a whole {fish} rising to an insect on the water surface under hanging branches, rings on the water",),
+    "spawn": ("Ribbons and clusters of small fish eggs on flooded grass stems in clear shallow water, close-up underwater photo", "Small round pale yellow fish eggs on willow roots under water, macro photo"),
+    "fry": ("Cloud of tiny transparent fish fry near green reeds under the water surface, underwater photo", "Dozens of tiny fish fry above a sandy bottom in warm shallow water, close-up underwater photo"),
+    # шутки
+    "angler": (("Folding chair, bucket and two fishing rods on a quiet lake shore in the morning", "fishing rods on the shore"), ("Fishing rod on a forked stick above a calm pond, float on the water", "fishing rod and float"), "Old wooden pier with a fishing bag and a rod, evening light on the lake"),
+    "phone": ("Smartphone in a wet plastic bag on a boat bench, close-up", "Smartphone lying on grass beside a fishing reel, dark screen, morning dew, close-up"),
+    "calendar": ("Desk calendar and a small fishing float on a kitchen table, no readable text, close-up",),
+    "tea": (("Open thermos and two enamel mugs on a tree stump by a river, steam rising", "thermos and steaming mugs"), ("Hands holding a hot mug of tea above a misty lake, close-up, face not visible", "hot mug of tea")),
+    "box": ("Small transparent tackle box with colourful lures in rows, close-up", "Old wooden fishing box with a strap on a river bank, close-up"),
+    "bucket": ("White plastic bucket with clear water on grass by a pond, no fish inside, close-up",),
+    "chair": ("Folding chair with a warm blanket on a misty river bank at dawn",),
+    "cat": ("Ginger cat waiting on a wooden pier beside a fishing rod",),
+    "garage": (("Garage wall covered with hanging fishing rods and landing nets", "wall of fishing rods"),),
+    "hat": ("Straw fishing hat hanging on a reed-covered fence by a lake, close-up",),
+    "parcel": ("Pile of small cardboard parcels on a doorstep, fishing lure sticking out of one of them, close-up",),
+    "water": (("Slow river with green banks under a high summer sky, wide view", "slow river"),),
+    # праздники
+    "newyear": (("Two fishing rods decorated with a string of warm lights beside a frozen lake at night, snow falling", "string of warm lights"), ("Steaming mugs and tangerines on a small table by a snowy frozen lake at dusk, tiny fir branch with lights", "fir branch with lights"), ("Fir branch with small glass balls and an old fishing float on fresh snow, macro photo", "fir branch and float"), ("Snow-covered wooden pier on a frozen lake at blue dusk, warm lantern and a small fir tree", "warm lantern and fir tree")),
+    "fisherday": (("Fishing rods, straw hat and a wicker basket on a green river bank on a sunny summer morning", "fishing rods and a straw hat"), ("Wooden boat with two fishing rods among water lilies on a quiet summer lake", "boat with fishing rods"), ("Red and white float on golden evening water, reeds and low summer sun", "float on golden water"), ("Bouquet of field flowers beside a fishing reel on a wooden pier, summer lake behind, close-up", "field flowers and a reel")),
+    "dough": ("Ball of soft bread dough bait on a wet cloth beside a fishing hook, close-up",),
+    "spinnerbait": ("Spinnerbait with two shiny blades and a white skirt lying on a wet boat deck, close-up",),
+    "bite_alarm": ("Two electronic bite alarms with blue lights holding carp rods by a lake at dusk, close-up",),
+    "archerfish": ("Silver archerfish with black bars spitting a thin jet of water at a fly on a twig, side view at the water surface",),
+    "electriceel": ("Long dark brown electric eel with a flat head and orange throat resting on a muddy river bottom, side view underwater",),
+    "alarm": ("Old alarm clock standing on a tackle box beside a thermos before dawn, close-up",),
+    "trunk": ("Fishing rods, a folding chair and buckets stacked in an open car trunk at a lake shore at dawn",),
+    "handscale": ("Digital hand fishing scale with a metal hook lying on a wooden pier beside a landing net, close-up",),
+    "tape": ("Yellow measuring tape stretched across a wooden pier next to a fishing rod, close-up",),
+    "sandwich": ("Thick sandwich with ham and cucumber on a wooden pier beside a thermos, close-up",),
+    "mosquito": ("Mosquito on the brim of a fishing hat at dusk, macro photo, lake blurred behind",),
+    "duck": ("Pair of wild ducks on a quiet lake near green reeds, a red fishing float beside them",),
+    "heron": ("Grey heron walking slowly through shallow river water in morning mist",),
+    "dog": (("Small dog sitting on a wooden pier beside a fishing rod, looking at the float", "dog beside a fishing rod"),),
+    "campfire": ("Fish soup steaming in a black pot over a campfire by a lake at night",),
+    "fryingpan": ("Clean empty frying pan lying on the grass beside a landing net by a river, close-up",),
+    "backpack": ("Overstuffed green fishing backpack with a folding chair strapped to it standing on a river bank",),
+    "sofa": ("Fishing rod lying across a home sofa next to a warm blanket, snow outside the window",),
+    "umbrella": ("Large green fishing umbrella and an empty folding chair under it on a lake shore in heavy rain",),
+    "snowman": (("Snowman with a bucket on its head standing beside an ice-fishing hole on a frozen lake", "snowman beside the ice hole"),),
+    "auger": ("Ice auger drilling into thick clear ice, spiral of white ice chips around the blades, close-up, face not visible",),
+    "shuga": ("Round pieces of slush ice floating along a snowy river bank on a frosty morning",),
+    "icerod": ("Small ice-fishing rod with a reel lying on the snow beside a fishing hole, close-up",),
+    "reeds_ice": ("Dry reed stems standing through thin clear ice near a snowy shore, close-up",),
+    "foam": ("White foam gathered in long lines along a windy lake shore",),
+    "claybait": (("Hands pressing grey clay and groundbait into a ball above a bucket, close-up, face not visible", "clay ball"),),
+    "undercut": ("Dark hollow under an overhanging river bank, tree roots and grass hanging into slow water, view from the water",),
+    "cliff": ("Steep grey rock wall going straight down into calm deep river water",),
+    "baitboat": ("Small remote-controlled bait boat dropping bait from its open hopper on a lake, close-up",),
+    "ants": ("Line of black ants walking along a wooden board beside a few grains of groundbait, macro photo",),
+    "train": ("Train passing along a river bank at sunset, its reflection trembling in the water",),
+    "ship": (("Loaded river barge passing close to the shore, long white wave behind it", "river barge"),),
+    "cows": ("Several cows drinking at the edge of a quiet river, hoof prints in the mud",),
+    "boot": ("Old rubber boot full of water lying on a river shore, fishing line caught on it, close-up",),
+    "branch": ("Long wet snag with green algae pulled to the shore on a fishing line, close-up",),
+    "picnic": (("Folding table with grilled meat and a loudspeaker on a lake shore in summer", "picnic table with a loudspeaker"),),
+    "lureintree": ("Bright fishing lure caught in the leaves of a willow above a river, line hanging down, close-up",),
+    "swimbait": ("Jointed hard fishing lure with four segments, painted like a real fish, lying on a wet wooden pier, close-up",),
+    "softcraw": ("Two soft plastic crayfish-shaped fishing lures with big claws on a wet stone, close-up",),
+    "mandula": ("Colourful jointed foam fishing lure of three cylinders with treble hooks lying on a wet stone, close-up",),
+    "rustyhook": ("Old rusty treble fishing hook on a wooden board, orange rust stains around it, extreme macro photo",),
+    "kevlar": ("Several thin yellow aramid cord leaders coiled on a wet stone, small steel snaps on their ends, macro photo",),
+    "pinkline": ("Fishing reel spool filled with thin pink line on a wooden pier, close-up",),
+    "markerline": ("Fingers colouring the end of a bright green braided fishing line with a black marker pen, macro photo, face not visible",),
+    "lureknocker": ("Round lead weight with steel wire loops hanging on a thick cord above river water, close-up",),
+    "markerfloat": ("Tall marker float with an orange top lying beside a rod and a spool of braided line on wet grass, close-up",),
+    "downrigger": ("Round lead downrigger ball hanging on a steel cable above the water beside a fishing boat, close-up",),
+    "makukha": ("Cubes of pressed sunflower seed cake tied to a carp rig on a wet wooden board, close-up", "Round pressed sunflower seed cake broken in half beside a bucket on a lake shore, close-up"),
+    "salmoneggs": ("Orange salmon eggs with light shining through them between wet stones in shallow clear water, macro photo",),
+    "caddis": ("Caddisfly larva in a case of small twigs crawling on a mossy stone in a stream, underwater macro photo",),
+    "wadingboots": ("Pair of wading boots with grey felt soles drying on a wooden fence by a river, soles in sharp focus, close-up",),
+    "carpmat": ("Unfolded padded carp mat with raised sides beside a landing net at a lake, close-up",),
+    "iceclaws": ("Ice safety picks with orange handles hanging on a cord over the collar of a winter jacket, close-up, face not visible",),
+    "icechisel": ("Iron ice chisel lying on snow-covered ice beside a freshly cut hole, close-up",),
+    "iceskimmer": ("Metal ice skimmer full of wet ice pieces lying beside a round fishing hole in the snow, close-up",),
+    "reelseat": ("Foot of a spinning reel clamped in the metal reel seat of a rod, lock ring in sharp focus, close-up",),
+    "darksoft": ("Brown and green translucent soft plastic fishing lures spread on a wooden board, light shining through them, close-up",),
+    "superglue": ("Drop of clear glue hanging from a small tube above a tight fishing knot, macro photo",),
+}
+_LIGHT = ("warm low evening light", "soft light of an overcast day", "fresh early morning light", "clear bright daylight")
+_WATER = ("clear green water with thin sun rays", "amber-brown river water with sunken leaves on the bottom", "deep blue-green water with a dark background", "clear water over pebbles and sand")
+_LIT = re.compile(r"night|dark|dim|sun|dawn|light|glow|moon|sunrise|morning|evening|underwater|\bwater,|bottom, under", re.I)
+_WET = re.compile(r"green|clear|dark|dim|cold|surface|splash|current|ice|jump|bottom", re.I)
+
+def pick_of(text, k, salt=""): return zlib.crc32((salt + (text or "")).encode("utf-8")) % k
+RECENT_POSTS = 20    # на сколько последних постов смотреть, чтобы картинки не повторялись
+RECENT = []      # промпты последних постов, от старых к новым (заполняет do_post): одинаковые картинки не должны идти близко друг к другу
+def last_seen(fragment):
+    """Место последней картинки с этой фразой среди недавних; -1 — недавно не было."""
+    return max((i for i, p in enumerate(RECENT) if fragment in p), default=-1)
+def fish_label(en):
+    """Как рыба называется в промпте: «northern pike (Esox lucius)»."""
+    lat = LATIN.get(en); return DRAW_NAME.get(en, en).split(",")[0] + (f" ({lat})" if lat else "")
+def with_fish(lead, en):
+    """Название рыбы вместо {fish}; «a eel» превращается в «an eel»."""
+    return re.sub(r"\b([Aa]) (?=(?:asp|eel|ide)\b)", r"\1n ", lead.replace("{fish}", fish_label(en)))
+_SKIN = {   # рыбы без заметной чешуи: в теме «чешуя» показываем кожу, иначе модель дорисует крупную чешую
+    "tench": "smooth slimy skin", "eel": "smooth wet skin", "weatherfish": "smooth striped skin", "burbot": "smooth marbled skin", "wels catfish": "smooth wet skin", "sturgeon": "rows of bony plates", "sterlet": "rows of bony plates"}
+def skin(key, lead, word, en):
+    if key != "scales" or en not in _SKIN: return lead, word
+    return re.sub(r"scales and skin pattern|skin pattern and scales|scales", _SKIN[en], lead), _SKIN[en]
+def views(key, lead, word):
+    """Все варианты картинки для темы: [(первая фраза, что должно быть видно), …]."""
+    return [(lead, word)] + [v if isinstance(v, tuple) else (v, word) for v in ALT_LEADS.get(key, ())]
+def vary(key, lead, word, text, en=None):
+    """Вариант картинки зависит от текста поста (при повторном запуске — тот же). Если такая же картинка недавно выходила, берётся следующий, а если выходили все — самый давний."""
+    vs = views(key, lead, word); k = pick_of(text, len(vs)); vs = vs[k:] + vs[:k]
+    if not RECENT or len(vs) == 1: return vs[0]
+    en = (en or fish_for(text, key)[0][0][1]) if any("{fish}" in v[0] for v in vs) else ""
+    return min(vs, key=lambda v: last_seen(with_fish(v[0], en) if en else v[0]))
+def setting(kind, lead, text):
+    """Короткая добавка: свет для снимков предметов, вода для рыб. Только если первая фраза сама этого не задаёт."""
+    if kind == "thing" and not _LIT.search(lead): return f" Light: {_LIGHT[pick_of(text, 4, 'l')]}."
+    if kind in ("part", "act") and "{fish}" in lead and not _WET.search(lead): return f" Water: {_WATER[pick_of(text, 4, 'w')]}."
+    return ""
+# Предмет, рядом с которым рыбе место есть (приманка в воде, насекомое, ракушки): рыба рисуется возле него. Возле остальных предметов (миска, стол, фонарь) рыбы нет.
+_FISH_BY = {"spoon": "Right behind it in the same water:", "lure": "Right behind it in the same water:", "wobbler": "Right behind it in the same water:", "softlure": "Right behind it in the same water:",
+            **{k: "Right behind it in the same water:" for k in ("spinner", "spinnerbait", "bladebait", "pilker", "tailspinner", "swimbait", "softcraw", "mandula", "foamfish", "streamer", "flasher", "redlure", "winterspoon")},
+            "topwater": "Just under the surface behind it:", "froglure": "Just under the surface below it:", "insect": "Just under the surface below it:", "mayfly": "Just under the surface below it:", "mollusc": "Next to them:", "feederbasket": "Next to it in the water:"}
 SCENE_OF = {}   # текст поста -> тема из столбца scene (заполняет load_plan); она важнее автоматического определения
 _TOPICS = [(k, kind, re.compile(rx, re.I), lead, word) for k, kind, rx, lead, word in TOPICS]
 _BY_KEY = {**{t[0]: (t[0], t[1], t[3], t[4]) for t in TOPICS}, **{k: (k,) + v for k, v in TOPICS_EXTRA.items()}}
@@ -400,7 +845,7 @@ def headline(text):
 def main_scene(text):
     """(ключ, вид, первая фраза, что должно быть видно, тема из заголовка?) — главное в посте; None, если ничего не нашлось."""
     text = text or ""; h = headline(text)
-    if SCENE_OF.get(text) in _BY_KEY: return _BY_KEY[SCENE_OF[text]] + (True,)
+    if SCENE_OF.get(text) in _BY_KEY: k, kind, lead, word = _BY_KEY[SCENE_OF[text]]; return (k, kind, *vary(k, lead, word, text), True)
     def pick(s, by_count):
         best = None
         for i, (k, kind, rx, lead, word) in enumerate(_TOPICS):
@@ -419,31 +864,37 @@ def main_scene(text):
     r = res[1]
     if r[0] not in ("ice", "ice_hole") and _ICE_BODY.search(text) and not _ICE_OUT.search(text) and r[1] != "thing":
         t = next(x for x in _TOPICS if x[0] == "ice"); r = (t[0], t[1], t[3], t[4])   # дело происходит подо льдом — без льда картинка неверна
-    return r + (inhead,)
+    return (r[0], r[1], *vary(r[0], r[2], r[3], text), inhead)
 
-def fish_for(text):
-    """Рыба для картинки: первая названная в посте; если вид не назван — щука для постов о хищниках, иначе плотва (реальный вид вместо выдуманного)."""
+# Если вид в посте не назван, рыба выбирается по смыслу поста и чередуется, чтобы на всех картинках не была одна и та же.
+_ANY_HUNTER = ("northern pike", "perch", "zander")
+_ANY_PEACE = ("roach", "crucian carp", "common carp", "bream", "perch")
+_ANY_BY_KEY = {"strike": _ANY_HUNTER, "whiskers": ("common carp", "wels catfish"), "electro": ("wels catfish", "sturgeon"), "ears": ("roach", "crucian carp", "common carp", "bream"),
+               "migrate": ("roach", "bream", "asp"), "jump": ("common carp", "asp"), "school": ("roach", "bream", "perch")}
+def fish_for(text, key=None):
+    """Рыба для картинки: первая названная в посте; если вид не назван — подходящая по смыслу (хищник или мирная), каждый раз реальный вид."""
     sp = find_terms(SPECIES, text, 1)
     if sp: return sp, True
-    return ([("щука", "northern pike")] if re.search(r"\bхижак|\bхижа\b|\bхижі", text or "", re.I) else [("плотва", "roach")]), False
+    t = text or ""; hunter = re.search(r"\bхижак|\bхижа\b|\bхижі", t, re.I); carp = re.search(r"\bкороп|\bкарпф?іш|\bбойл", t, re.I)
+    pool = _ANY_HUNTER if hunter else ("common carp",) if carp else _ANY_BY_KEY.get(key, _ANY_PEACE)
+    en = pool[pick_of(t, len(pool), "f")]
+    return [(en, en)], False
 
 def compose(text, scene, rubric="", base=None):
     """Промпт для любого поста: 1) главное поста, 2) рыба с проверенными приметами (если она нужна), 3) сцена «сценариста», 4) напоминание о главном."""
-    ms = main_scene(text); sp, named = fish_for(text); en = sp[0][1]
+    ms = main_scene(text); sp, named = fish_for(text, ms[0] if ms else None); en = sp[0][1]
     if not ms:
         if named: return enforce_species(scene or f"in clear freshwater, underwater photo, {STYLE}", sp)
         return scene or rubric_prompt(rubric)
-    key, kind, lead, word, _ = ms
+    key, kind, lead, word, _ = ms; lead, word = skin(key, lead, word, en)
     short = DRAW_NAME.get(en, en).split(",")[0]; lat = LATIN.get(en); look = LOOK.get(en)
     one = f" The {short} has {look[0]}." if look else ""
-    tail = f" Most important: {word} clearly visible in the picture."
+    tail = setting(kind, lead, text) + f" Most important: {word} clearly visible in the picture."
     head = find_terms(SPECIES, headline(text), 1)
     if kind == "thing":
         rest = scrub_fish(scene or "")
-        m = head and re.search(NLB + "(?:" + next(rx for _, e, rx in SPECIES if e == head[0][1]) + ")", headline(text), re.I)
-        rx = next((x[2] for x in TOPICS if x[0] == key), None); t = rx and re.search(rx, headline(text), re.I)
-        if m and t and m.start() < t.start(): out = lead + ". " + enforce_species("", head)       # «Короп і кукурудза…»: рыба названа раньше предмета
-        else: out = lead + "."
+        out = lead + "."
+        if head and key in _FISH_BY: lead, word = _BY_KEY[key][2:4]; tail = setting(kind, lead, text) + f" Most important: {word} clearly visible in the picture."; out = lead + (", in clear water" if "water" not in lead else "") + f". {_FISH_BY[key]} " + enforce_species("", head).replace(", the only fish in the picture", ", the only real fish in the picture")
     elif kind == "env":
         fish = named and key not in _NO_FISH and (key not in _ABOVE or bool(head))
         rest = scrub_fish(scene or "", en if fish else None, short); out = lead + "."
@@ -453,8 +904,8 @@ def compose(text, scene, rubric="", base=None):
             if not base: out += " " + enforce_species("", sp)
     else:
         rest = scrub_fish(scene or "", en, short)
-        out = lead.replace("{fish}", short + (f" ({lat})" if lat else "")) + "."
-        if "{fish}" in lead: out += ("" if key == "school" else f" Only one fish in the picture, realistic natural proportions.") + one
+        out = with_fish(lead, en) + "."
+        if "{fish}" in lead: out += ("" if key == "school" else " Only one fish in the picture, realistic natural proportions.") + one
     if base: out += " " + base
     return out + (f" Scene: {rest}." if rest and not base else "") + tail
 
@@ -517,15 +968,30 @@ class ApiError(Exception):
     def __init__(self, status, msg): super().__init__(mask(msg)); self.status = status; self.msg = mask(msg)
     def __str__(self): return f"[{self.status}] {self.msg}"
 
-def http(method, url, headers=None, data=None, timeout=120, tries=4):
-    delay = 2
+class Unsure(ApiError):
+    """Запрос в Telegram ушёл целиком, а ответа нет: сообщение, скорее всего, вышло. Повторять нельзя, иначе подписчики увидят один пост дважды."""
+
+# Запуск в GitHub ограничен 10 минутами, поэтому на описание и картинку есть общий срок (секунды от начала); остаток — на отправку в Telegram.
+_T0 = [time.monotonic()]
+BUDGET_TEXT, BUDGET_MAIN, BUDGET_ALL, BUDGET_SEND = 100, 300, 430, 540
+def restart_clock(): _T0[0] = time.monotonic()
+def time_left(budget): return _T0[0] + budget - time.monotonic()
+
+def http(method, url, headers=None, data=None, timeout=120, tries=4, budget=None, once=False):
+    """once — если запрос ушёл, а ответ потерялся, не повторять (Unsure). Не соединились или прислали код ошибки — повторяем как обычно."""
+    delay = 2; limit = timeout
     for attempt in range(1, tries + 1):
+        if budget is not None:
+            timeout = min(limit, time_left(budget))
+            if timeout < 5: raise ApiError(0, "не хватило времени на ответ")
         req = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": UA, **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, r.read(), dict(r.headers)
         except urllib.error.HTTPError as e:
-            body = e.read(); status = e.code
+            status = e.code
+            try: body = e.read()
+            except Exception: body = b""
             retry_after = None
             try: retry_after = json.loads(body).get("parameters", {}).get("retry_after")
             except Exception: pass
@@ -533,7 +999,8 @@ def http(method, url, headers=None, data=None, timeout=120, tries=4):
             if (status == 429 or status >= 500) and attempt < tries:
                 sleep(min(retry_after or delay, 60)); delay *= 2; continue
             raise ApiError(status, body.decode("utf-8", "replace")[:600])
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+        except (OSError, hc.HTTPException) as e:                       # URLError — не удалось соединиться или отправить; остальное — ответ не дошёл
+            if once and not isinstance(e, urllib.error.URLError): raise Unsure(0, f"ответ не пришёл ({type(e).__name__})")
             if attempt < tries: sleep(delay); delay *= 2; continue
             raise ApiError(0, f"сеть: {e}")
 
@@ -553,8 +1020,10 @@ def tg(method, fields=None, files=None, tries=4):
     url = f"{env('TELEGRAM_API_BASE', 'https://api.telegram.org')}/bot{token}/{method}"
     if files: body, ct = multipart(fields or {}, files)
     else: body, ct = json.dumps(fields or {}).encode(), "application/json"
-    _, raw, _ = http("POST", url, {"Content-Type": ct}, body, tries=tries)
-    j = json.loads(raw)
+    send = method.startswith("send"); to_channel = send and str((fields or {}).get("chat_id")) == env("CHANNEL_ID")
+    _, raw, _ = http("POST", url, {"Content-Type": ct}, body, timeout=60, tries=tries, budget=BUDGET_SEND if to_channel else None, once=send)
+    try: j = json.loads(raw)
+    except ValueError: raise (Unsure if send else ApiError)(200, "непонятный ответ Telegram")
     if not j.get("ok"): raise ApiError(j.get("error_code", 0), j.get("description", "ошибка Telegram"))
     return j["result"]
 
@@ -571,16 +1040,31 @@ def alert(msg):
 SEASONS = {   # (первый день, последний день) в виде месяц*100+день
     "зима": ((1115, 315), """11 17 31 34 47 48 50 51 62 66 67 83 96 99 114 115 121 122 131 132 138 148 156 164 168 191 197 206 207 210 211 213 216 438 600 658 669 674 675 676 685 689 690 699 703 707 723 735 739 742
 756 763 781 788 797 799 803 805 818 821 823 825 830 835 854 857 861 870 880 884 895 903 904 917 919 921 925 935 937 946 952 1342 1390 1396 1398 1399 1407 1411 1412 1420 1429 1445 1457 1460 1461 1474
-1477 1489 1493 1494 1496 1498 1501 1508 1510 1517 1527 1543 1547 1548 1559 1569 1574 1582 1592 1595 1599 1608 1613 1625 1641 1651 1657 1659 1663 1674 1680 1703 2050 2116 2118 2140 2141 2142 2150 2160
-2166 2167 2182 2199 2217 2241 2247 2248 2257 2260 2262 2280 2281 2286 2297 2300 2302 2306 2313 2317 2329 2346 2367 2370 2378 2395 2408 2411 2435"""),
+1477 1489 1493 1494 1496 1498 1501 1508 1510 1517 1527 1543 1547 1548 1559 1569 1574 1582 1592 1595 1599 1608 1613 1625 1641 1651 1657 1659 1663 1674 1680 2050 2116 2118 2140 2141 2142 2150 2160
+2166 2167 2182 2199 2217 2241 2247 2248 2257 2260 2262 2280 2281 2286 2297 2300 2302 2306 2313 2317 2329 2346 2367 2370 2378 2395 2408 2411 2435
+496 1193 1529 1572 1593 1601 2362 2416"""),
     "весна": ((301, 531), """49 105 114 169 194 334 345 403 408 409 425 432 480 499 565 591 616 696 751 780 828 829 930 933 949 960 1188 1194 1251 1310 1451 1491 1539 1544 1576 1597 1620 1638 1647 1676 1728 1732 1766 1851 1876
 1922 1936 1966 1980 2003 2007 2024 2100 2132 2138 2165 2397"""),
     "лето": ((515, 915), """221 257 312 314 318 320 329 377 380 382 384 393 404 413 417 420 439 444 449 457 469 471 483 488 503 513 520 530 534 544 548 553 562 574 580 628 656 734 771 844 878 975 991 1015 1044 1051 1052 1055 1071
 1089 1091 1102 1107 1123 1127 1142 1170 1183 1187 1202 1215 1219 1223 1238 1255 1260 1274 1282 1294 1295 1298 1307 1309 1323 1344 1472 1491 1549 1656 1751 1762 1776 1784 1790 1792 1793 1800 1808 1809
-1813 1827 1828 1837 1856 1871 1879 1889 1896 1905 1911 1917 1932 1941 1947 1950 1952 1992 2000 2012 2039 2044"""),
+1813 1827 1828 1837 1856 1871 1879 1889 1896 1905 1911 1917 1932 1941 1947 1950 1952 1992 2000 2012 2039 2044
+24 38 175 286 341 666 746 782 831 843 1103 1252 1375 1434 1513 1555 1586 1764 1847 2126 2209 2268 2285 2323 2333"""),
+    "последний лёд": ((220, 331), ""), "первый лёд": ((1115, 1220), ""),
+    "тепло": ((415, 1015), """16 29 41 56 57 128 145 161 163 190 272 287 289 440 519 560 568 629 634 665 673 911 916 986 994 1084 1131 1176 1245 1395 1467 1824 1840 1888 2004 2076 2161 2174 2184 2334 2348 2401"""),
     "осень": ((901, 1130), """37 109 232 300 356 390 470 500 527 528 572 596 682 776 825 937 998 1016 1027 1047 1062 1152 1180 1213 1270 1322 1386 1416 1438 1442 1463 1477 1561 1616 1643 1753 1760 1796 1884 1891 1899 1904 1920
-2046 2113 2135 2139 2188 2222 2257 2265 2311 2359"""),
+2046 2113 2135 2139 2188 2222 2257 2265 2311 2359
+887 1601 1964 2307"""),
 }
+SEASONS_HUMOR = {   # шутки с сезоном: выходят по пятницам в свою пору
+    "лето": """2438 2440 2446 2467 2520 2548 2574 2585 2606 2625 2632 2649 2700 2725 2783 2784""",
+    "зима": """2442 2443 2453 2466 2474 2483 2493 2499 2505 2508 2510 2516 2518 2529 2547 2552 2561 2568 2569 2581 2582 2584 2608 2614 2635 2637 2677 2679 2680 2687 2690 2691 2698 2701 2718 2726 2733 2749 2760 2761 2776 2778 2785 2803 2806""",
+    "тепло": """2455 2459 2539 2558 2605 2642 2666 2695 2710 2716 2756 2764 2765 2772 2788 2802""",
+    "весна": """2469 2521 2535 2617 2627 2633 2661 2663 2668 2715 2720 2774 2811""",
+    "осень": """2486 2554 2563 2588 2611 2624 2660 2681 2702 2721 2723 2750""",
+    "последний лёд": """2609 2692""",
+    "первый лёд": """2658""",
+}
+for _k, _ns in SEASONS_HUMOR.items(): SEASONS[_k] = (SEASONS[_k][0], SEASONS[_k][1] + " " + _ns)
 _SEASON_OF = {}
 for _w, _ns in SEASONS.values():
     for _n in _ns.split(): _SEASON_OF.setdefault(int(_n), []).append(_w)
@@ -593,6 +1077,10 @@ def in_season(n, day):
     return any(a <= x <= b if a <= b else (x >= a or x <= b) for a, b in ws)
 
 def is_humor(row): return "гумор" in row["rubric"]
+# Праздничные посты стоят в самом конце плана (рубрика «🎉 Свято») и выходят только в свой день — дату из столбца date. На порядок остальных постов не влияют:
+# обычный пост просто выходит на следующий день. Викторина в праздник не выходит.
+def is_holiday(row): return "Свято" in row["rubric"]
+def holiday_for(plan, day): return next((r for r in plan if is_holiday(r) and r["date"] == day.isoformat()), None)
 
 def pick_post(plan, st, day):
     """Какой пост выходит в этот день. Возвращает (пост или None, новые next_index/held/used).
@@ -604,12 +1092,16 @@ def pick_post(plan, st, day):
         n = next((n for n in held if ok(by[n])), None)
         return None if n is None else res(by[n], i, [x for x in held if x != n], used)
     if day.weekday() == 4:                                             # пятница — шутка, пока они есть
-        got = from_held(is_humor)
-        if got: return got
-        row = next((r for r in plan[i:] if is_humor(r) and r["n"] not in used), None)
-        if row: return res(row, i, held, used + [row["n"]])
+        inseason = lambda r: is_humor(r) and in_season(r["n"], day)
+        special = lambda r: inseason(r) and r["n"] in _SEASON_OF                          # зимняя шутка зимой, летняя летом — через пятницу
+        for fits in ((special, inseason, is_humor) if day.toordinal() // 7 % 2 else (inseason, is_humor)):
+            got = from_held(fits)
+            if got: return got
+            row = next((r for r in plan[i:] if fits(r) and r["n"] not in used), None)
+            if row: return res(row, i, held, used + [row["n"]])
     ready = lambda r: not is_humor(r) and in_season(r["n"], day)
-    if day.toordinal() % 3 == 0:                                       # отложенные к сезону — не чаще раза в три дня, чтобы не шли подряд
+    many = sum(1 for n in held if n in _SEASON_OF and ready(by[n])) > 25     # накопилось много отложенных к этому сезону — выпускаем чаще, чтобы они не остались на конец плана
+    if day.toordinal() % (2 if many else 3) == 0:                      # отложенные к сезону — не чаще раза в два-три дня, чтобы не шли подряд
         got = from_held(ready)
         if got: return got
     j, h, u = i, list(held), list(used)
@@ -632,29 +1124,29 @@ def bold_title(text, rubric=""):
 # ───────────── хештеги: 1–2 в конце поста ─────────────
 # Первый — по проверенной теме поста (столбец scene), второй — рыба, если она названа в заголовке. Пишутся всегда одинаково, чтобы по тегу собирались все посты.
 _TAG_SCENES = {
-    "зима": "ice ice_hole ice_top auger icerod icetent tipup balancer tungstenjig reeds_ice shuga snow frost",
-    "погода": "storm fog rain wind cloud moon eclipse pressure heat dew mirage dust smoke",
-    "приманки": "wobbler softlure spoon topwater spinnerbait lure foamfish",
-    "насадка": "bloodworm maggot worm corn boilie dough foamballs crust livebait pva",
-    "прикормка": "groundbait grain salt spice oil sweet dye protein aroma claybait fruit baitboat",
-    "снасті": "leader fluoro knot line braid hook sinker rig float drag reel baitcaster guides rod bite_alarm splitring shockleader hooklength",
-    "спорядження": "clothes lamp glowstick tent net glasses camera box tea soup knife",
+    "зима": "icebox winterspoon iceclaws icechisel iceskimmer holeview vaseline ice ice_hole ice_top auger icerod icetent tipup balancer tungstenjig reeds_ice shuga snow frost",
+    "погода": "cirrus storm fog rain wind ripples cloud moon eclipse pressure heat dew mirage dust smoke",
+    "приманки": "blacklure redlure darksoft scentspray spinner bladebait pilker tailspinner swimbait softcraw softworm mandula froglure flasher foampiece spiderkite wobbler softlure spoon topwater spinnerbait lure foamfish",
+    "насадка": "tigernut bloodworm maggot worm corn boilie dough foamballs crust livebait pva",
+    "прикормка": "pellets shrimp hemp makukha greenmussel groundbait grain salt spice oil sweet dye protein aroma claybait fruit baitboat",
+    "снасті": "evagrip corkgrip reelseat superglue lipbalm linespray feathertreble rustyhook offsethook matchbox pole rodgrip kevlar pinkline markerline lureknocker dragwashers markerfloat floatpaint downrigger planer shellhook oldreel leader fluoro knot line braid hook sinker rig float drag reel baitcaster guides rod bite_alarm splitring shockleader hooklength",
+    "спорядження": "waders wadingboots carpmat claywash greenled clothes lamp glowstick tent net glasses camera box tea soup knife",
     "ехолот": "sonar",
-    "човен": "boat propeller battery",
-    "фідер": "feederbasket",
-    "нахлист": "fly flyline tenkara",
-    "риба": "magnet flounder tuna shark snakehead",
-    "хижак": "frog kwok gulls",
+    "човен": "anchor inflatable metalboat outboard trollingmotor boat propeller battery",
+    "фідер": "quivertip feederbasket bulletfeeder flatfeeder",
+    "нахлист": "streamer fly flyline tenkara",
+    "риба": "soap leech cavefish blackfish stickleback clownfish sunfish arcticchar gurnard grunion seacatfish glowingfish salmoneggs herring archerfish golomyanka electriceel magnet flounder tuna shark snakehead",
+    "хижак": "toad cormorant frog kwok gulls",
 }
 _SCENE_TAG = {k: tag for tag, ks in _TAG_SCENES.items() for k in ks.split()}
 # только рыбы, о которых в плане много постов: тег с одним постом бесполезен
-_FISH_TAG = {"сом": "сом", "щука": "щука", "окунь": "окунь", "короп": "короп", "судак": "судак", "лящ": "лящ", "плотва": "плотва", "карась": "карась", "форель": "форель",
+_FISH_TAG = {"сом": "сом", "щука": "щука", "окунь": "окунь", "короп": "короп", "судак": "судак", "лящ": "лящ", "плотва": "плотва", "карась": "карась", "сріблястий карась": "карась", "форель": "форель",
              "райдужна форель": "форель", "струмкова форель": "форель", "лосось": "лосось", "налим": "минь", "лин": "лин", "жерех": "жерех", "голавль": "головень",
              "вугор": "вугор", "товстолоб": "товстолобик", "сазан": "сазан", "білий амур": "амур"}
 _PREDATORS = {"сом", "щука", "окунь", "судак", "жерех", "минь"}
 # рыба в заголовке названа не как тема: семейство карповых, «форелевый пелетс», «не лише окуня», солнечный окунь и т. п.
-_FISH_PASSING = re.compile(r"коропових|коропові риби|коропоподібн\w*|форелев\w+|не лише окуня|сонячний окунь|місцевого окуня|ні лящ|рекордного сома", re.I)
-_TAG_BY_RUBRIC = (("гумор", "гумор"), ("Лайфхаки", "лайфхаки"))
+_FISH_PASSING = re.compile(r"коропових|коропові риби|коропоподібн\w*|форелев\w+|не лише окуня|сонячний окунь|місцевого окуня|ні лящ|ні дрібна плотва|рекордного сома", re.I)
+_TAG_BY_RUBRIC = (("гумор", "гумор"), ("Лайфхаки", "лайфхаки"), ("Свято", "свято"))
 
 def post_tags(text, rubric=""):
     """Строка хештегов для поста, например «#хижак #щука»."""
@@ -666,10 +1158,63 @@ def post_tags(text, rubric=""):
     if first in (None, "снасті", "прикормка") and re.search(r"\bфідер(?!гам)|\bфлет-", h, re.I): first = "фідер"
     if key != "clothes" and re.search(r"нахлист", h, re.I): first = "нахлист"
     if key == "mollusc" and re.search(r"екстракт", h, re.I): first = "прикормка"
+    if key == "pellets" and re.search(r"свердл", h, re.I): first = "насадка"
     if not first:
         if kind in ("part", "act"): first = "хижак" if fish in _PREDATORS or key == "strike" or re.search(r"хижак", h, re.I) else "риба"
         else: first = "водойма"
     return "#" + first + (f" #{fish}" if fish else "")
+
+# ───────────── вопрос подписчикам по средам ─────────────
+# Раз в неделю под обычным постом появляется вопрос по его теме, чтобы людям было о чём написать в комментариях. К шуткам и праздникам вопрос не добавляется.
+# Если к каналу не подключена группа с комментариями, бот это видит и вопроса не пишет. Из подходящих вопросов берётся тот, который не звучал дольше всех.
+ASK_WEEKDAY = 2                     # 2 — среда
+ASK_TAILS = ("Пишіть у коментарях.", "Розкажіть у коментарях.", "Чекаємо на вашу відповідь у коментарях.")
+ASK = {   # хештег поста -> вопросы
+    "зима": ("Що ви завжди берете з собою на лід, крім снастей?", "Що п'єте на морозі: чай, каву чи узвар?", "Мормишка, балансир чи жерлиці: з чого починаєте зимову риболовлю?", "Яка риба у вас головна взимку?", "Як ви рятуєте руки від холоду на риболовлі?", "Зимова риболовля для вас — задоволення чи випробування?", "Який мороз для вас уже привід лишитися вдома?", "Що ви робите, коли взимку цілий день немає клювання?"),
+    "погода": ("Ви дивитеся на барометр перед виїздом чи їдете за будь-якої погоди?", "За якої погоди у вас був найкращий улов?", "Дощ на риболовлі: лишаєтеся чи змотуєте вудки?", "Чи вірите ви прогнозам клювання?", "Який вітер для вас найнеприємніший: північний, східний чи просто в обличчя?", "Яку риболовлю вам найбільше зіпсувала негода?", "За якою прикметою ви вгадуєте, що завтра клюватиме?"),
+    "приманки": ("Яка приманка ловить у вас найчастіше?", "Скільки приманок ви берете на риболовлю, а скільки справді виймаєте з коробки?", "Яку втрачену приманку вам досі шкода?", "Який колір приманки найкраще працює на вашій водоймі?", "Воблер, блешня чи силікон: що ставите першим?", "Яка приманка лежить у вас роками, а викинути шкода?", "Яка найдешевша приманка принесла вам найкращу рибу?", "Що ви міняєте спершу, коли не клює: приманку, колір чи місце?"),
+    "насадка": ("На що у вас клює краще: на черв'яка, кукурудзу чи опариша?", "Яка найдивніша насадка, на яку ви ловили?", "Яка насадка виручає вас, коли все інше мовчить?", "Ви копаєте черв'яків самі чи купуєте?", "Де ви зберігаєте живу насадку, щоб удома не сварилися?", "Насадка з магазину чи домашня: якій довіряєте більше?"),
+    "прикормка": ("Ви готуєте прикормку самі чи купуєте готову?", "Який секретний інгредієнт ви додаєте в прикормку? Можна пошепки.", "Скільки прикормки ви берете на день риболовлі?", "Чи бувало, що без прикормки клювало краще?", "Який запах прикормки працює у вас найкраще?", "Солодка чи пряна: яка прикормка краще йде на вашій водоймі?", "Ви зважуєте прикормку чи кладете на око?", "Що з кухні ви хоч раз потай віднесли рибі?"),
+    "снасті": ("Яка снасть служить вам найдовше?", "Що ламалося у вас просто посеред риболовлі?", "На чому ви точно не економите, коли збираєте снасть?", "Скільки у вас вудок? Чесна відповідь лишиться між нами.", "Шнур чи волосінь: що зараз на вашій котушці?", "Який вузол ви в'яжете із заплющеними очима?", "Яку снасть ви купили, а вона жодного разу не знадобилася?", "Хто навчив вас в'язати перший гачок?", "Чи справді дорога снасть ловить краще? Що скажете?", "Котушка чи вудилище: на чому новачкові краще не економити?", "Ви ремонтуєте снасті самі чи несете майстрові?", "Яку снасть ви б подарували другові, який лише починає?", "Як часто ви міняєте шнур або волосінь?", "Чи є у вас вудка, яку ви нікому не даєте потримати?"),
+    "спорядження": ("Без якої речі ви не поїдете на риболовлю?", "Що ви найчастіше забуваєте вдома?", "Яка дрібниця в рюкзаку виручала вас не раз?", "Що зі спорядження ви порадили б новачкові купити першим?", "Рюкзак, ящик чи повний багажник: як ви возите своє добро?", "Який подарунок рибалці був би справді корисним?"),
+    "ехолот": ("Ви користуєтеся ехолотом чи шукаєте рибу за прикметами?", "Чи допоміг вам ехолот знайти рибу, яка справді клюнула?", "Ехолот — це чесно щодо риби чи ні? Яка ваша думка?", "Як ви вивчаєте дно на новій водоймі?", "Що найдивніше ви бачили на екрані ехолота?", "Що новачкові потрібніше: ехолот чи хороша вудка?"),
+    "човен": ("Ви ловите з берега чи з човна?", "Весла чи мотор: що вам ближче?", "Яке правило безпеки на воді ви ніколи не порушуєте?", "Як звуть ваш човен? Якщо ніяк, саме час вигадати ім'я.", "Що ви завжди перевіряєте перед тим, як відчалити?", "З ким вам найкраще в одному човні?"),
+    "фідер": ("Фідер чи поплавок: що обираєте для спокійного дня?", "Скільки грамів важить годівниця, яку ви ставите найчастіше?", "Ви стежите за вершинкою чи чекаєте на дзвіночок?", "Яка риба найчастіше клює у вас на фідер?", "Скільки часу ви даєте рибі, щоб вона знайшла корм?", "Що у вашій фідерній оснастці ви придумали самі?"),
+    "нахлист": ("Чи пробували ви ловити нахлистом? Які враження?", "Чи в'яжете ви мушки самі?", "Нахлист для вас — спорт, мистецтво чи загадка?", "На яку річку ви поїхали б із нахлистовою вудкою?", "Що складніше: навчитися закидати чи вибирати мушку?"),
+    "риба": ("Який факт про риб здивував вас найбільше?", "Яку рибу ви мрієте впіймати?", "Чи траплялася вам риба, яку ви не змогли впізнати?", "Ви частіше відпускаєте рибу чи забираєте на юшку?", "Яка риба, на вашу думку, найрозумніша?", "Про яку рибу вам хотілося б читати частіше?", "Який ваш особистий рекорд?", "Чи здавалося вам колись, що риба хитріша за вас?", "Яка риба найчастіше трапляється вам на гачок?", "З якої риби почалася ваша риболовля?", "Яку рибу ви вважаєте найсмачнішою?", "Яка риба найкраще бореться на гачку?", "Чи зникла з ваших водойм якась риба, яку ви пам'ятаєте з дитинства?", "Що ви кажете вдома, коли риби немає?"),
+    "хижак": ("Якого хижака ви ловите найчастіше?", "Щука, судак чи окунь: чия атака вам подобається більше?", "О котрій годині хижак клює у вас найкраще?", "Який ваш найбільший хижак?", "Що ви робите, коли хижак іде за приманкою, але не бере?", "Спінінг чи живець: що вам цікавіше?", "Чи відпускаєте ви великих хижаків?", "Який хижак на вашій водоймі трапляється найрідше?", "Що вам більше до душі: один великий хижак чи десять середніх?", "Ви ловите хижака з берега, у забродах чи з човна?", "Яка атака хижака запам'яталася вам назавжди?"),
+    "водойма": ("Річка, озеро чи ставок: де вам ловиться найкраще?", "Як ви шукаєте рибу на незнайомій водоймі?", "Чи помічали ви щось подібне на своїй водоймі?", "Яке місце на вашій водоймі найрибніше? Точних координат не просимо.", "Як змінилася ваша улюблена водойма за останні роки?", "О котрій годині ви зазвичай уже на березі?", "Яку водойму свого дитинства ви згадуєте найчастіше?", "Що ви робите насамперед, коли приходите на берег?", "Що для вас головне біля води: тиша, краєвид чи клювання?", "Чи є у вас місце, куди ви нікого не водите?", "Як далеко від дому ваша улюблена водойма?", "Кого, крім риби, ви найчастіше зустрічаєте біля води?", "Платний ставок чи дика водойма: що обираєте?", "Яка пора року найкраща для риболовлі на вашій водоймі?"),
+    "лайфхаки": ("Який рибальський лайфхак ви використовуєте щоразу?", "Чи пробували ви такий спосіб? Як вийшло?", "Яка саморобка живе у вашій коробці зі снастями?", "Яку пораду старшого рибалки ви згадуєте досі?", "Яка звичайна домашня річ виручала вас на риболовлі?"),
+    "щука": ("Скільки важила ваша найбільша щука?", "На що щука найкраще бере на вашій водоймі?", "Чи зривалася у вас щука біля самого берега?"),
+    "окунь": ("Який ваш найбільший окунь?", "На що окунь бере у вас найчастіше?", "Чи бувало, що весь день рятував лише окунь?"),
+    "короп": ("Скільки важив ваш найбільший короп?", "Бойли, кукурудза чи макуха: на що ви ловите коропа?", "Упіймали великого коропа. Відпустите чи заберете додому?"),
+    "судак": ("Де ви шукаєте судака: на ямі чи на брівці?", "Який ваш найбільший судак?", "Коли судак клює у вас краще: удень чи вночі?"),
+    "лящ": ("На що лящ клює у вас найкраще?", "Який ваш найбільший лящ?", "Чи впізнаєте ви ляща ще до того, як він з'явиться на поверхні?"),
+    "плотва": ("Плотва для вас — бажаний улов чи дрібниця?", "На яку насадку плотва клює у вас найкраще?", "Якою була ваша найбільша плотва?"),
+    "карась": ("Чи справді карась — найпримхливіша риба? Що скажете?", "На що карась клює у вас найкраще?", "Чи пам'ятаєте ви свого першого карася?"),
+    "сом": ("Чи доводилося вам ловити сома?", "Який найбільший сом траплявся у ваших краях?", "Чи чули ви вночі, як б'є сом? На що це схоже?"),
+    "форель": ("Чи ловили ви форель у гірській річці?", "Гірська річка чи ставок: де ви ловили б форель?"),
+    "лосось": ("Чи хотіли б ви колись поїхати по лосося?",),
+    "минь": ("Чи ходите ви на миня в найгіршу погоду?", "Чи траплявся вам минь?"),
+    "лин": ("Чи ловили ви лина на світанку?", "Лин на вашій водоймі — рідкісний гість чи звична риба?"),
+    "жерех": ("Чи бачили ви, як жерех б'є малька?", "На що ви ловите жереха?"),
+    "головень": ("Чи вдавалося вам підійти до головня непомітно?", "На що бере головень на вашій річці?"),
+    "вугор": ("Чи траплявся вам вугор?",),
+    "товстолобик": ("Чи ловили ви товстолобика? На що?", "Якого найбільшого товстолобика ви бачили?"),
+    "сазан": ("Чи водиться сазан у ваших краях?", "Чи відчували ви на гачку різницю між сазаном і ставковим коропом?"),
+    "амур": ("На що ви ловите білого амура?", "Чи пробували ви ловити амура на огірок або очерет?"),
+}
+def ask_id(q): return zlib.crc32(q.encode("utf-8"))
+def weekly_question(rubric, tags, st, day):
+    """Вопрос к посту или пустая строка: сначала вопросы о рыбе из хештега, потом по теме."""
+    if day.weekday() != ASK_WEEKDAY or "гумор" in rubric or "Свято" in rubric: return ""
+    qs = [q for t in reversed(tags.split()) for q in ASK.get(t.lstrip("#"), ())]
+    asked = {n: i for i, n in enumerate(st.get("asked", []))}
+    return min(qs, key=lambda q: asked.get(ask_id(q), -1)) if qs else ""
+def has_comments(chat):
+    """Подключена ли к каналу группа обсуждения. Не удалось узнать — считаем, что нет."""
+    try: return bool(tg("getChat", {"chat_id": chat}, tries=2).get("linked_chat_id"))
+    except Exception as e: say("не удалось узнать про комментарии:", e); return False
 
 def send_post(chat, text, img, rich=None):
     """Возвращает True, если вышло с фото; False — если пришлось текстом. rich — тот же текст с HTML-разметкой."""
@@ -699,6 +1244,7 @@ def send_post(chat, text, img, rich=None):
 # post — номер поста с этим фактом: вопрос выходит только после него и только в подходящий сезон.
 QUIZ_FILE = "quiz_uk.csv"
 QUIZ_WEEKDAY = 6                    # 6 — воскресенье (0 — понедельник)
+QUIZ_WARM = {1}                     # вопросы про тёплую пору к постам без сезона
 QUIZ_WAIT_HOUR = 19                 # до 19:00 при сбое картинки ждём следующего запуска, после — выходит обычный пост
 
 def load_quiz(path):
@@ -719,36 +1265,38 @@ def load_quiz(path):
 
 def pick_quiz(quiz, plan, st, day):
     """Вопрос на этот день: ещё не выходил, пост с ответом уже был. Сначала — про пост этой недели, если такой вопрос есть, иначе самый давний.
-    Не по сезону — только если других нет. None — нечего спрашивать."""
+    None — нечего спрашивать (в этот день выходит обычный пост)."""
     if day.weekday() != QUIZ_WEEKDAY: return None
     out_now = ({r["n"] for r in plan[:st.get("next_index", 0)]} - set(st.get("held", []))) | set(st.get("used", []))
     done = set(st.get("quiz_used", []))
     ready = [q for q in quiz if q["id"] not in done and q["post"] in out_now]
-    good = [q for q in ready if in_season(q["post"], day)] or ready
+    good = [q for q in ready if in_season(q["post"], day) and (q["id"] not in QUIZ_WARM or 415 <= day.month * 100 + day.day <= 1015)]             # не по сезону вопрос не выходит: дождётся своей поры
     week = {e.get("n") for e in st.get("log", [])[-6:]}                 # шесть постов после прошлой викторины
     return next((q for q in good if q["post"] in week), None) or (good[0] if good else None)
 
+QUIZ_WATER = ("in clear freshwater near the bottom, soft daylight, water plants in the background", "in green river water above a stony bottom, thin sun rays from above", "beside sunken branches in quiet lake water, soft light")
 def quiz_prompt(q):
     """Промпт картинки: столбец image — тема («weeds»), рыба («щука») или тема с рыбой («scales:короп»)."""
     key, _, fish = q["image"].partition(":")
     sp = find_terms(SPECIES, fish or q["question"], 1)
     if key not in _BY_KEY:                                             # просто рыба
         sp = find_terms(SPECIES, key, 1) or [("плотва", "roach")]
-        if sp[0][1] == "wels catfish": return CATFISH_PROMPTS[q["id"] % len(CATFISH_PROMPTS)]
-        return enforce_species("in clear freshwater near the bottom, soft daylight, water plants in the background", sp) + f" Underwater photo, {STYLE}"
-    _, kind, lead, word = _BY_KEY[key]
+        if sp[0][1] == "wels catfish": k = q["id"] % len(CATFISH_PROMPTS); return min(CATFISH_PROMPTS[k:] + CATFISH_PROMPTS[:k], key=lambda p: last_seen(p[:120]))
+        k = pick_of(q["question"], len(QUIZ_WATER)); return enforce_species(min(QUIZ_WATER[k:] + QUIZ_WATER[:k], key=last_seen), sp) + f" Underwater photo, {STYLE}"
+    _, kind, lead, word = _BY_KEY[key]; en = (sp or fish_for(q["question"], key)[0])[0][1]
+    lead, word = skin(key, *vary(key, lead, word, q["question"], en), en); extra = setting(kind, lead, q["question"])
     if kind in ("part", "act"):
-        en = (sp or [("плотва", "roach")])[0][1]; short = DRAW_NAME.get(en, en).split(",")[0]; lat = LATIN.get(en)
-        p = lead.replace("{fish}", short + (f" ({lat})" if lat else "")) + "."
+        short = DRAW_NAME.get(en, en).split(",")[0]
+        p = with_fish(lead, en) + "."
         if "{fish}" in lead: p += ("" if key == "school" else " Only one fish in the picture, realistic natural proportions.") + (f" The {short} has {LOOK[en][0]}." if en in LOOK else "")
     else:
         p = lead + "."
         if kind == "env" and sp and key not in _NO_FISH and key not in _ABOVE: p += " " + enforce_species("", sp)
-    return p + f" Most important: {word} clearly visible in the picture. {STYLE}"
+    return p + extra + f" Most important: {word} clearly visible in the picture. {STYLE}"
 
 def quiz_image(q):
     """(картинка|None, промпт, проблемы). Без картинки викторина не выходит, поэтому попыток две."""
-    p = quiz_prompt(q)[:1900]; problems = []
+    p = quiz_prompt(q)[:1900]; problems = []; FAILED.clear()
     for _ in range(2):
         try: img = gen_image(p); return img, p, problems + take_notes()
         except Exception as e: problems.append(f"фото-модель: {e}")
@@ -780,13 +1328,17 @@ def send_quiz(chat, q, img, tags):
     return False, notes
 
 # ───────────────────────── Cloudflare Workers AI ─────────────────────────
-def cf_run(model, payload, tries=3, files=None):
+DEAD = set()     # модели, которые Cloudflare отключил насовсем (ответ 410 / код 5028)
+def cf_run(model, payload, tries=3, files=None, budget=BUDGET_ALL):
     acc, tok = env("CF_ACCOUNT_ID"), env("CF_API_TOKEN")
     if not acc or not tok: raise ApiError(0, "не заданы CF_ACCOUNT_ID / CF_API_TOKEN")
     url = f"{env('CF_API_BASE', 'https://api.cloudflare.com/client/v4')}/accounts/{acc}/ai/run/{model}"
     if "flux-2" in model: body, ct = multipart(payload, files or {}); timeout, tries = 150, 2      # FLUX.2 принимает только форму (multipart), не JSON
-    else: body, ct, timeout = json.dumps(payload).encode(), "application/json", 180
-    _, raw, h = http("POST", url, {"Authorization": f"Bearer {tok}", "Content-Type": ct}, body, timeout=timeout, tries=tries)
+    else: body, ct, timeout = json.dumps(payload).encode(), "application/json", 90
+    try: _, raw, h = http("POST", url, {"Authorization": f"Bearer {tok}", "Content-Type": ct}, body, timeout=timeout, tries=tries, budget=budget)
+    except ApiError as e:
+        if e.status == 410 or "5028" in str(e): DEAD.add(model)
+        raise
     if (h.get("Content-Type") or h.get("content-type") or "").startswith("image/"): return raw
     j = json.loads(raw)
     if isinstance(j, dict) and j.get("success") is False: raise ApiError(200, json.dumps(j.get("errors"), ensure_ascii=False)[:400])
@@ -814,12 +1366,12 @@ def llm_prompt(text):
     hints = [f"{u} = {e}" + (f" ({LOOK[e][0]})" if e in LOOK else "") for u, e in (sp + tk)][:3]
     user = f"Fact: {text}" + (f"\nHints (use these exact English names): {'; '.join(hints)}" if hints else "")
     ms = main_scene(text)
-    if ms: user += f"\nMain visual (describe exactly this, start with it): {ms[2].replace('{fish}', fish_for(text)[0][0][1])}"
+    if ms: user += f"\nMain visual (describe exactly this, start with it): {ms[2].replace('{fish}', fish_for(text, ms[0])[0][0][1])}"
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}] + FEWSHOT + [{"role": "user", "content": user}]
     errs = []
     for m in text_models():
         try:
-            res = cf_run(m, {"messages": msgs, "max_tokens": 140, "temperature": 0.4})
+            res = cf_run(m, {"messages": msgs, "max_tokens": 140, "temperature": 0.4}, tries=2, budget=BUDGET_TEXT)
             p = clean_prompt(_llm_text(res))
             bad = reject_reason(p, text)
             if bad: errs.append(f"{m}: {bad}"); continue
@@ -839,6 +1391,12 @@ CATFISH_PROMPTS = (
     "A huge wels catfish lying motionless in ambush on the river bottom, side view of the whole fish, eel-like long body, smooth scaleless mottled skin, "
     "wide flat head, two long whisker-like barbels, a very long anal fin. "
     "Murky green water, photorealistic underwater photo, natural light, sharp focus, high detail",
+    "A huge wels catfish resting in a deep river hole among large dark stones, side view of the whole fish. "          # описание сома то же, меняется только место
+    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
+    "Dim greenish water, photorealistic underwater photo, natural light, sharp focus, high detail",
+    "A huge wels catfish lying under an overhanging river bank with tree roots, side view of the whole fish. "
+    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
+    "Murky brown-green water, photorealistic underwater photo, natural light, sharp focus, high detail",
 )
 
 def catfish_prompt(text):
@@ -846,7 +1404,7 @@ def catfish_prompt(text):
     if env("CATFISH_FIXED", "1") == "0": return None
     sp = find_terms(SPECIES, text, 2)
     if len(sp) == 1 and sp[0][1] == "wels catfish":
-        return CATFISH_PROMPTS[zlib.crc32(text.encode("utf-8")) % len(CATFISH_PROMPTS)]
+        k = pick_of(text, len(CATFISH_PROMPTS)); return min(CATFISH_PROMPTS[k:] + CATFISH_PROMPTS[:k], key=lambda p: last_seen(p[:120]))      # чередуются
     return None
 
 def rubric_prompt(rubric):
@@ -856,7 +1414,8 @@ def rubric_prompt(rubric):
 
 DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-dev"   # бесплатно в пределах 10 000 нейронов в сутки: одна картинка ≈ 3 300, с образцом рыбы ≈ 3 700
 BACKUP_IMAGE_MODEL = "@cf/leonardo/lucid-origin"           # запасная, если основная не ответила: ≈ 2 800
-MODEL_NAMES = {DEFAULT_IMAGE_MODEL: "FLUX.2 Dev", BACKUP_IMAGE_MODEL: "Lucid Origin"}
+IMAGE_CHAIN = (DEFAULT_IMAGE_MODEL, BACKUP_IMAGE_MODEL, "@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-1-schnell")   # по очереди, пока одна не ответит
+MODEL_NAMES = {DEFAULT_IMAGE_MODEL: "FLUX.2 Dev", BACKUP_IMAGE_MODEL: "Lucid Origin", IMAGE_CHAIN[2]: "FLUX.2 Klein", IMAGE_CHAIN[3]: "FLUX.1 Schnell"}
 IMG_SIZE = 1024
 IMG_NOTES = []   # почему рисовала запасная модель: попадёт в сообщение владельцу
 
@@ -895,16 +1454,43 @@ def take_notes():
     out = REF_NOTES + IMG_NOTES; REF_NOTES.clear(); IMG_NOTES.clear(); return out
 
 # Образцы рыб для FLUX.2: словами точную форму рыбы модель не повторяет, поэтому вместе с описанием ей уходит настоящее фото этого вида.
-# Фото только показывается модели, в канал не попадает. Все снимки с Wikimedia Commons, отданы авторами в общественное достояние (public domain).
-# Ключ — название рыбы в промпте (как в DRAW_NAME); файлов может быть несколько: второй берётся, если первый не скачался.
+# Фото только показывается модели, в канал не попадает. Все снимки с Wikimedia Commons и отданы в общественное достояние (public domain).
+# Ключ — название рыбы в промпте (как в DRAW_NAME); если файлов два, второй берётся, когда первый не скачался. Нет рыбы в списке — рисуется только по описанию.
+# Выключить: GitHub → Settings → Secrets and variables → Actions → Variables → REFS_OFF = all (для всех) или названия через запятую, например: щука, карась.
+_CARP = ("Common_Carp_(Cyprinus_carpio)_(2)_(51222524751).jpg",)                                              # короп; Служба рыбы и дикой природы США (USFWS)
+_CRUCIAN = ("Carassius_carassius_Prague_Vltava_1.jpg", "Carassius_carassius_Prague_Vltava_2.jpg")
+_TROUT = ("Salmo_trutta_Prague_Vltava_2.jpg", "Salmo_trutta_Prague_Vltava_1.jpg")
 REFS = {
-    "freshwater bronze bream": ("Carp_bream1.jpg",                       # лящ, океанариум, Санкт-Петербург; автор Микова Наталия
-                                "Abramis_brama_Prague_Vltava_1.jpg"),    # лящ, выставка «Под гладью Влтавы», Прага; автор Karelj
+    "freshwater bronze bream": ("Carp_bream1.jpg",                                                                # лящ, океанариум, Санкт-Петербург; автор Микова Наталия
+                                "Abramis_brama_Prague_Vltava_1.jpg"),    # этот и остальные снимки «Prague Vltava»: живые рыбы на выставке «Под гладью Влтавы», Прага, 2011; автор Karelj
+    "northern pike": ("Esox_lucius_Prague_Vltava_2.jpg", "Esox_lucius_Prague_Vltava_1.jpg"),
+    "perch": ("Perca_fluviatilis_Prague_Vltava_4.jpg", "Perca_fluviatilis_Prague_Vltava_2.jpg"),
+    "common carp": _CARP, "wild carp": _CARP,
+    "zander": ("Sander_lucioperca_1.jpg", "Zander.jpg"),                                                          # судак; автор первого снимка Elnuko
+    "roach fish": ("Rutilus_rutilus_Prague_Vltava_3.jpg",),
+    "crucian": _CRUCIAN, "silver crucian": _CRUCIAN,                                                                  # для сріблястого — фото близкого родича, отличия названы в REF_LEADS
+    "asp fish": ("Aspius_aspius_Prague_Vltava_1.jpg", "Aspius_aspius_Prague_Vltava_2.jpg"),
+    "chub": ("Squalius_cephalus_Prague_Vltava_2.jpg",),
+    "brown trout": _TROUT, "trout": _TROUT,
+    "burbot": ("Burbot_(Lota_lota)_(52880431837).jpg", "Lota_lota_GLERL_1.jpg"),                                  # минь; USFWS и NOAA
+    "tench": ("Tinca_tinca_Prague_Vltava_3.jpg", "Tinca_tinca_Prague_Vltava_1.jpg"),
 }
+REF_WORDS = {   # как можно назвать рыбу в REFS_OFF и в тесте
+    "freshwater bronze bream": ("лящ", "лещ", "bream"), "northern pike": ("щука", "pike"), "perch": ("окунь", "perch"), "common carp": ("короп", "карп", "carp"), "wild carp": ("сазан",),
+    "zander": ("судак", "zander"), "roach fish": ("плотва", "плітка", "roach"), "crucian": ("карась", "crucian"), "silver crucian": ("сріблястий карась", "silver crucian"), "asp fish": ("жерех", "asp"), "chub": ("головень", "голавль", "chub"),
+    "brown trout": ("форель", "trout"), "trout": ("форель", "trout"), "burbot": ("минь", "налим", "burbot"), "tench": ("лин", "линь", "tench"),
+}
+_FISH_NAMES = re.compile(r"\b(" + "|".join(map(re.escape, sorted({DRAW_NAME.get(e, e).split(",")[0] for _, e, _ in SPECIES}, key=len, reverse=True))) + r")\b", re.I)
 REF_LEAD = ("Create a new photograph. The attached reference photo shows a real {fish}: every {fish} in the new picture must have exactly the same body outline and body depth, "
             "head, mouth, eyes, scales, colouring and the same number, shape, size and position of fins as the fish in the reference photo. "
             "Do not copy the reference photo itself: new scene, new background and new light, as described next. ")
+REF_LEADS = {"silver crucian": ("Create a new photograph. The attached reference photo shows a golden crucian, a close relative of the {fish}. Every {fish} in the new picture must have the same head, mouth, eyes and scales "
+             "and the same number and position of fins as the fish in the reference photo, but a silver-grey body with a darker grey back, grey fins and a slightly longer, less rounded outline. "
+             "Do not copy the reference photo itself: new scene, new background and new light, as described next. ")}
+REF_NOTE = "Картинка нарисована без образца рыбы"
 REF_NOTES = []; _REF_CACHE = {}
+REF_LIMIT = 60    # секунд на скачивание образца, на все попытки вместе
+REF_BAD = set()  # рыбы, чей образец в этом запуске не скачался или не принят: второй раз не пробуем
 
 def jpeg_size(b):
     """(ширина, высота) JPEG или None."""
@@ -917,14 +1503,25 @@ def jpeg_size(b):
         i += 2 + n
     return None
 
+def refs_off():
+    """Рыбы, для которых образец выключен переменной REFS_OFF."""
+    v = {x.strip().lower() for x in re.split(r"[,;]", env("REFS_OFF")) if x.strip()}
+    if v & {"all", "все", "всё", "всі", "1", "yes", "true", "да", "так"}: return set(REFS)
+    off = {k for k, words in REF_WORDS.items() if v & {k, *words}}
+    return off | ({"silver crucian"} if "crucian" in off else set())
+
+def main_fish(prompt):
+    """Рыба, названная в промпте первой (она на картинке главная), или None. Ищется целое название: «perch» не находится внутри «pikeperch»."""
+    m = _FISH_NAMES.search(prompt or ""); return m.group(1).lower() if m else None
+
 def ref_name(prompt):
-    """Рыба из промпта, для которой есть образец (если таких несколько — та, что названа первой)."""
-    found = [(prompt.find(k), k) for k in REFS if k in prompt]
-    return min(found)[1] if found else None
+    """Главная рыба промпта, если для неё есть образец и он не выключен."""
+    f = main_fish(prompt); return f if f in REFS and f not in refs_off() else None
 
 def ref_photo(fish):
     """Образец 500 точек по ширине (Cloudflare принимает только меньше 512×512). Не скачался ни один — ApiError."""
     if fish in _REF_CACHE: return _REF_CACHE[fish]
+    limit = time.monotonic() - _T0[0] + REF_LIMIT                       # остальное время нужно на рисование
     ua = {"User-Agent": f"{UA} (+https://github.com/{env('GITHUB_REPOSITORY_OWNER', 'github')}; one fish photo per day for a Telegram fishing channel)"}
     errs = []
     for f in REFS[fish]:
@@ -932,26 +1529,48 @@ def ref_photo(fish):
         for url in (f"{env('REF_BASE', 'https://commons.wikimedia.org')}/wiki/Special:FilePath/{q}?width=500",
                     f"{env('REF_BASE2', 'https://upload.wikimedia.org')}/wikipedia/commons/thumb/{h[0]}/{h[:2]}/{q}/500px-{q}"):
             try:
-                _, raw, _ = http("GET", url, ua, timeout=40, tries=2); size = jpeg_size(raw)
+                _, raw, _ = http("GET", url, ua, timeout=25, tries=2, budget=limit); size = jpeg_size(raw)
                 if not size or max(size) >= 512 or len(raw) < 1000: raise ApiError(200, f"не подходит: {size}")
                 _REF_CACHE[fish] = raw; return raw
             except Exception as e: errs.append(f"{f}: {e}"[:150])
     raise ApiError(0, "образец не скачался: " + "; ".join(errs))
 
-def gen_image(prompt):
-    """Рисует основная модель, при сбое — запасная. Если основная на этом посте уже не ответила, второй раз её не ждём."""
-    main = image_model()
-    if main != BACKUP_IMAGE_MODEL and not IMG_NOTES:
-        try: return draw(main, prompt)
-        except Exception as e: IMG_NOTES.append(f"{model_name(main)} не ответила, рисовала запасная модель {model_name(BACKUP_IMAGE_MODEL)}. Причина: {why(e)}")
-    return draw(BACKUP_IMAGE_MODEL, prompt)
+FAILED = set()   # модели, которые на этом посте уже не ответили: второй раз их не ждём
+TOLD = set()     # отключённые модели, о которых владельцу уже написано
 
-def draw(model, prompt):
-    files = None; fish = ref_name(prompt) if "flux-2" in model else None      # образцы понимает только FLUX.2
-    if fish:
-        try: files = {"input_image_0": ("reference.jpg", ref_photo(fish), "image/jpeg")}; prompt = REF_LEAD.format(fish=fish) + prompt
-        except Exception as e: REF_NOTES.append(f"Картинка нарисована без образца рыбы. {str(e)[:400]}")
-    res = cf_run(model, image_params(model, prompt), files=files)
+def gen_image(prompt):
+    """Рисует основная модель; не ответила — следующая из IMAGE_CHAIN."""
+    main = image_model(); last = None; reason = ""
+    for m in [main] + [x for x in IMAGE_CHAIN if x != main]:
+        if m in FAILED: continue
+        try: img = draw(m, prompt, BUDGET_MAIN if m == main else BUDGET_ALL)
+        except Exception as e:
+            last = e; st_ = getattr(e, "status", 0)
+            if m == main: reason = why(e)
+            if st_ != 400: FAILED.add(m)                               # 400 — не понравился текст запроса: с другим текстом модель ещё пригодится
+            if "daily free allocation" in str(e): break                # лимит общий на все модели
+            continue
+        if m != main and reason and not (main in DEAD and main in TOLD):
+            IMG_NOTES.append(f"{model_name(main)} не ответила, рисовала запасная модель {model_name(m)}. Причина: {reason}")
+        return img
+    if reason and not IMG_NOTES: IMG_NOTES.append(f"{model_name(main)} не ответила, запасные тоже. Причина: {reason}")
+    raise last or ApiError(0, "ни одна рисующая модель не ответила")
+
+def draw(model, prompt, budget=BUDGET_ALL):
+    """Картинка одной моделью: с образцом рыбы, если он есть. Образец не скачался или модель его не приняла — та же модель рисует без него."""
+    fish = ref_name(prompt) if "flux-2" in model else None               # образцы понимает только FLUX.2
+    if fish and fish not in REF_BAD:
+        try: ref = ref_photo(fish)
+        except Exception as e: REF_BAD.add(fish); REF_NOTES.append(f"{REF_NOTE}. {str(e)[:400]}")
+        else:
+            try: return paint(model, REF_LEADS.get(fish, REF_LEAD).format(fish=fish) + prompt, {"input_image_0": ("reference.jpg", ref, "image/jpeg")}, budget)
+            except Exception as e:
+                if model in DEAD or "daily free allocation" in str(e): raise                                     # модель отключена или лимит кончился: без образца будет то же самое
+                REF_BAD.add(fish); REF_NOTES.append(f"{REF_NOTE}: с ним {model_name(model)} не ответила. {str(e)[:300]}")
+    return paint(model, prompt, None, budget)
+
+def paint(model, prompt, files, budget):
+    res = cf_run(model, image_params(model, prompt), files=files, budget=budget)
     if isinstance(res, dict): res = res.get("image") or res.get("images", [None])[0]
     img = res if isinstance(res, (bytes, bytearray)) else base64.b64decode(res or "")
     if len(img) < 1000 or not (img[:3] == b"\xff\xd8\xff" or img[:8] == b"\x89PNG\r\n\x1a\n" or img[:4] == b"RIFF"):
@@ -960,7 +1579,7 @@ def draw(model, prompt):
 
 def make_visual(text, rubric, gen=None):
     """(фото|None, использованный промпт, источник промпта, список проблем)"""
-    problems = []; ms = main_scene(text); gen = gen or gen_image
+    problems = []; ms = main_scene(text); gen = gen or gen_image; FAILED.clear()
     cat = catfish_prompt(text)
     if cat and ms:                                             # сом: проверенный промпт + главное поста первой фразой
         if ms[0] in ("strike", "sleep", "fishany"): pass       # засада на дне уже и есть главное
@@ -1000,6 +1619,54 @@ def save_state(path, st):
     st["posted_slots"] = st["posted_slots"][-12:]; st["log"] = st["log"][-40:]
     tmp = Path(str(path) + ".tmp"); tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8"); tmp.replace(path)
 
+def git(cwd, *args):
+    r = subprocess.run(["git", "-c", "user.name=autopost-bot", "-c", "user.email=autopost-bot@users.noreply.github.com", *args], cwd=cwd, capture_output=True, text=True, timeout=60)
+    if r.returncode: say("git", args[0] + ":", mask((r.stderr or r.stdout).strip()[-300:]))
+    return r.returncode == 0
+
+def push_state(path, msg):
+    """Сохраняет state.json в репозиторий. True — отметка точно в GitHub. На своём компьютере (не в GitHub Actions) ничего не отправляет."""
+    if env("GITHUB_ACTIONS") != "true": return True
+    p = Path(path).resolve(); d = str(p.parent)
+    try:
+        git(d, "add", "--", p.name)
+        if subprocess.run(["git", "diff", "--cached", "--quiet", "--", p.name], cwd=d, timeout=60).returncode: git(d, "commit", "-q", "-m", msg, "--", p.name)
+        for i in range(4):
+            if git(d, "push", "-q"): return True
+            sleep(4 * (i + 1))
+            if not git(d, "pull", "--rebase", "-q"): git(d, "rebase", "--abort")
+    except Exception as e: say("не удалось сохранить отметку:", mask(e))
+    return False
+
+class NotSaved(Exception): pass
+UNSURE_NOTE = "Telegram не подтвердил отправку {}. Обычно сообщение при этом выходит, поэтому второй раз бот его не шлёт. Загляните в канал: если поста нет, запустите Actions → Автопост → Run workflow → галочка «Опубликовать… сейчас»."
+
+def publish(path, new, action):
+    """Сначала отметка «за сегодня вышло» попадает в GitHub, потом публикация. Не сохранилась отметка — поста нет (иначе он вышел бы ещё раз на
+    следующем запуске). Не вышел пост — отметка возвращается назад."""
+    p = Path(path); old = p.read_text(encoding="utf-8") if p.exists() else None
+    def back():
+        if old is None: p.unlink(missing_ok=True)
+        else: p.write_text(old, encoding="utf-8")
+    save_state(path, new)
+    if not push_state(path, f"state: {new['posted_slots'][-1]}"): back(); raise NotSaved("GitHub не принял отметку о публикации")
+    try: ok = action()
+    except Exception:
+        back()
+        if not push_state(path, "state: публикация не удалась, отметка снята"):
+            alert("⚠️ Пост не вышел, а отметка о нём осталась в GitHub. Запустите вручную: Actions → Автопост → Run workflow → галочка «Опубликовать… сейчас».")
+        raise
+    if ok is False:                                                    # Telegram не принял (для викторины): день свободен
+        back(); push_state(path, "state: отметка снята")
+    return ok
+
+def tell_dead(st):
+    """Один раз пишет владельцу о моделях, которые Cloudflare отключил."""
+    new = sorted(DEAD - set(st.get("dead_told", [])))
+    if not new: return
+    st["dead_told"] = sorted(set(st.get("dead_told", [])) | set(new))
+    alert("ℹ️ Cloudflare отключил модель: " + ", ".join(new) + ". Бот сам перешёл на запасную, посты выходят. Когда будет удобно, попросите Claude заменить её в autopost.py.")
+
 def kyiv_now():
     fake = env("FAKE_NOW")
     return dt.datetime.fromisoformat(fake).replace(tzinfo=KYIV) if fake else dt.datetime.now(KYIV)
@@ -1037,26 +1704,44 @@ def post_quiz(a, plan, st, slot, now, q):
         if not a.force and now.hour < QUIZ_WAIT_HOUR:
             say("Картинки для викторины нет, а без неё она не выходит. Попробую при следующем запуске."); return 0
         alert(f"⚠️ Викторина №{q['id']} отложена на следующее воскресенье: картинка не получилась. Сегодня выходит обычный пост.\n" + "\n".join(problems)[:3000]); return None
-    ok, notes = send_quiz(chat, q, img, quiz_tags(q, plan))
+    new = json.loads(json.dumps(st)); new.setdefault("quiz_used", []).append(q["id"]); new.setdefault("posted_slots", []).append(slot)
+    new.setdefault("log", []).append({"quiz": q["id"], "n": q["post"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "photo": True, "prompt_src": "quiz", "prompt": prompt})
+    notes = []
+    def send():
+        try: done, more = send_quiz(chat, q, img, quiz_tags(q, plan))
+        except Unsure as e: done, more = True, [UNSURE_NOTE.format(e)]
+        notes.extend(more); return done
+    ok = publish(a.state, new, send)
     for n in notes: say("  замечание:", n)
     if not ok:
         alert(f"⚠️ Telegram не принял викторину №{q['id']}. Сегодня выходит обычный пост, а эта викторина больше не предлагается.\n" + "\n".join(notes)[:3000])
         st.setdefault("quiz_used", []).append(q["id"]); return None
-    st.setdefault("quiz_used", []).append(q["id"]); st["posted_slots"].append(slot)
-    st["log"].append({"quiz": q["id"], "n": q["post"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "photo": True, "prompt_src": "quiz", "prompt": prompt})
-    save_state(a.state, st); say(f"✅ викторина №{q['id']} опубликована")
-    if notes: alert(f"⚠️ Викторина №{q['id']} вышла, но картинка ушла отдельным сообщением.\n" + "\n".join(notes)[:3000])
+    st.clear(); st.update(new); tell_dead(st); save_state(a.state, st); say(f"✅ викторина №{q['id']} опубликована")
+    if notes: alert((f"⚠️ Викторина №{q['id']}. " if notes[-1].startswith(UNSURE_NOTE[:20]) else f"⚠️ Викторина №{q['id']} вышла, но картинка ушла отдельным сообщением.\n") + "\n".join(notes)[:3000])
     return 0
 
 def cmd_post(a):
-    plan = load_plan(a.plan); st = load_state(a.state); now = kyiv_now()
-    slot, status = slot_for(now, posted_dates(st), a.force)
-    row, moved = pick_post(plan, st, dt.date.fromisoformat(slot[:10]))
+    try: return do_post(a)
+    except NotSaved as e:
+        say("❌", e, "— пост не публикую, чтобы он не вышел дважды. Попробую на следующем запуске.")
+        if a.force or kyiv_now().hour >= WINDOW[1] - 1: alert(f"❌ {e}, поэтому пост пока не вышел (иначе он мог бы выйти дважды). Проверьте в GitHub: Settings → Actions → General → Workflow permissions → Read and write permissions.")
+        return 1
+
+def do_post(a):
+    full = load_plan(a.plan); plan = [r for r in full if not is_holiday(r)]; st = load_state(a.state); now = kyiv_now(); TOLD.update(st.get("dead_told", []))
+    RECENT[:] = [e["prompt"] for e in st.get("log", [])[-RECENT_POSTS:] if e.get("prompt")]
+    slot, status = slot_for(now, posted_dates(st), a.force); day = dt.date.fromisoformat(slot[:10])
+    row, moved = pick_post(plan, st, day); holiday = holiday_for(full, day)
+    if holiday: row, moved = holiday, {}                               # очередь обычных постов не сдвигается
     say(f"Киев сейчас: {now:%Y-%m-%d %H:%M}; день: {slot[:10]}; следующий пост: №{row['n'] if row else '—'}; пройдено строк плана: {st['next_index']} из {len(plan)}")
     if not a.force:
+        if status == "outside" and now.hour == WINDOW[1] and st.get("posted_slots") and now.date() not in posted_dates(st) and st.get("warned") != str(now.date()):
+            alert("⚠️ Сегодня пост не вышел. Чтобы опубликовать его сейчас: Actions → Автопост → Run workflow → галочка «Опубликовать… сейчас» → Run.")
+            if not a.dry_run: st["warned"] = str(now.date()); save_state(a.state, st)
+            return 0
         if status == "outside": say(f"Сейчас вне окна публикации ({WINDOW[0]}:00–{WINDOW[1]}:00 по Киеву). Ничего не делаю."); return 0
         if status == "done": say(f"Пост за {slot[:10]} уже опубликован. Ничего не делаю."); return 0
-    quiz = pick_quiz(load_quiz(a.quiz), plan, st, dt.date.fromisoformat(slot[:10]))
+    quiz = None if holiday else pick_quiz(load_quiz(a.quiz), plan, st, day)
     if quiz and a.dry_run:
         say(f"[dry-run] викторина №{quiz['id']} (по посту №{quiz['post']})\n{quiz['question']}\n" + "\n".join(("✔ " if i == quiz["correct"] else "  ") + o for i, o in enumerate(quiz["options"]))
             + f"\n{quiz['explanation']}\n{quiz_tags(quiz, plan)}\nпромпт: {quiz_prompt(quiz)}"); return 0
@@ -1073,23 +1758,42 @@ def cmd_post(a):
     say(f"промпт ({src}): {prompt}")
     for p in problems: say("  проблема:", p)
     tags = post_tags(row["text"], row["rubric"]); say("хештеги:", tags)
-    with_photo = send_post(chat, row["text"] + "\n\n" + tags, img, bold_title(row["text"], row["rubric"]) + "\n\n" + tags)          # если упадёт — исключение, состояние не меняется
-    st.update(moved)
-    st["posted_slots"].append(slot)
-    st["log"].append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                      "photo": with_photo, "prompt_src": src, "prompt": prompt})
-    save_state(a.state, st)
+    ask = weekly_question(row["rubric"], tags, st, day)
+    if ask and not has_comments(chat): say("комментарии к каналу не подключены, вопрос подписчикам не добавляю"); ask = ""
+    if ask: st["asked"] = (st.get("asked", []) + [ask_id(ask)])[-300:]; say("вопрос подписчикам:", ask)
+    tail = (f"\n\n💬 {ask} {ASK_TAILS[pick_of(ask, len(ASK_TAILS))]}" if ask else "") + "\n\n" + tags
+    st.update(moved); st.setdefault("posted_slots", []).append(slot)
+    st.setdefault("log", []).append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                      "photo": bool(img), "prompt_src": src, "prompt": prompt})
+    with_photo = [False]
+    def send():
+        try: with_photo[0] = send_post(chat, row["text"] + tail, img, bold_title(row["text"], row["rubric"]) + html.escape(tail, quote=False))
+        except Unsure as e: with_photo[0] = bool(img); problems.append(UNSURE_NOTE.format(e))
+        return True
+    publish(a.state, st, send); with_photo = with_photo[0]              # не вышло — исключение, отметка снимается
+    quiet = [p for p in problems if p.startswith(REF_NOTE)]             # об образце пишу владельцу не чаще раза в неделю: посты выходят и без него
+    if quiet and st.get("ref_told") and (day - dt.date.fromisoformat(st["ref_told"])).days < 7: problems = [p for p in problems if p not in quiet]
+    elif quiet: st["ref_told"] = str(day)
+    st["log"][-1]["photo"] = with_photo; tell_dead(st); save_state(a.state, st)
     say(f"✅ пост №{row['n']} опубликован {'с фото' if with_photo else 'ТЕКСТОМ (без фото)'}")
     if not with_photo or problems:
         alert(f"⚠️ Пост №{row['n']} вышел {'без фото' if not with_photo else 'с фото, но были сбои'}.\n" + "\n".join(problems)[:3000])
     return 0
 
 TEST_POST = 12   # лящ: на этом посте модели рисовали не ту рыбу
+def test_post_for(plan, word):
+    """Номер поста для проверки рыбы: первый пост о ней, где она видна целиком."""
+    keys = [k for k, words in REF_WORDS.items() if word.strip().lower() in words]
+    if not keys: raise ApiError(0, f"не знаю рыбу «{word}». Можно: " + ", ".join(sorted({w[0] for w in REF_WORDS.values()})))
+    if "freshwater bronze bream" in keys: return TEST_POST
+    for r in plan:
+        if r["scene"] in ("fishany", "fins", "strike", "sleep", "bladder") and main_fish(compose(r["text"], "", r["rubric"])) in keys: return r["n"]
+    raise ApiError(0, f"в плане нет поста, где «{word}» видно целиком")
 def test_picture(admin, plan, n):
     """Картинка к одному посту в личку: сначала образец (если он есть для этой рыбы), потом то, что нарисовала модель."""
     row = next((r for r in plan if int(r["n"]) == n), None); m = image_model()
     if not row: raise ApiError(0, f"в плане нет поста №{n}")
-    fish = ref_name(compose(row["text"], "", row["rubric"])); errs = []
+    shown = main_fish(compose(row["text"], "", row["rubric"])); fish = shown if shown in REFS and shown not in refs_off() else None; errs = []
     if fish:
         try: ref = ref_photo(fish)
         except Exception as e:                                       # без образца проверять нечего: лимит не тратим
@@ -1099,7 +1803,8 @@ def test_picture(admin, plan, n):
         try: return draw(m, p)
         except Exception as e: errs.append(why(e)); return b""
     img, prompt, src, problems = make_visual(row["text"], row["rubric"], once)
-    cap = f"🧪 {'2. Новая картинка по образцу' if fish else 'Картинка (образца для этой рыбы нет)'} · пост №{n} · {model_name(m)}"
+    kind = "2. Новая картинка по образцу" if fish else "Картинка без образца (выключен в REFS_OFF)" if shown in REFS else "Картинка (образца для этой рыбы нет)"
+    cap = f"🧪 {kind} · пост №{n} · {model_name(m)}"
     if img: tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", img, "image/jpeg")}, tries=3)
     else: tg("sendMessage", {"chat_id": admin, "text": f"{cap}\n❌ картинки нет: {errs[0] if errs else 'неизвестная причина'}"[:4000]})
     tg("sendMessage", {"chat_id": admin, "text": (f"промпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else ""))[:4000]})
@@ -1107,9 +1812,10 @@ def test_picture(admin, plan, n):
     say(f"тест поста №{n}: " + ("картинка есть" if img else "картинки нет")); return 0 if img else 1
 
 def cmd_test(a):
-    plan = load_plan(a.plan); st = load_state(a.state); admin = env("ADMIN_CHAT_ID")
+    full = load_plan(a.plan); plan = [r for r in full if not is_holiday(r)]; st = load_state(a.state); admin = env("ADMIN_CHAT_ID")
     if not admin: raise ApiError(0, "не задан ADMIN_CHAT_ID (ваш личный чат)")
-    if a.n or (a.count == 5 and image_model() == DEFAULT_IMAGE_MODEL): return test_picture(admin, plan, a.n or TEST_POST)   # кнопка «Тест» без изменений (5) = картинка к посту TEST_POST
+    if a.fish: return test_picture(admin, full, test_post_for(plan, a.fish))
+    if a.n or (a.count == 5 and image_model() == DEFAULT_IMAGE_MODEL): return test_picture(admin, full, a.n or TEST_POST)   # кнопка «Тест» без изменений (5) = картинка к посту TEST_POST
     cost = image_cost(image_model()); count = a.count
     if cost: count = max(1, min(a.count, 6000 // cost))           # тест тратит не больше ~6 000 из 10 000 бесплатных нейронов в сутки
     if count < a.count:
@@ -1130,7 +1836,7 @@ def cmd_test(a):
     picked.sort(key=lambda r: int(r["n"]))
     ok = 0
     for row in picked:
-        img, prompt, src, problems = make_visual(row["text"], row["rubric"])
+        restart_clock(); img, prompt, src, problems = make_visual(row["text"], row["rubric"])
         if img: ok += 1
         cap = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n{row['text']}\n\n{post_tags(row['text'], row['rubric'])}"
         if img and len(cap) <= 1024: tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", img, "image/jpeg")}, tries=3)
@@ -1138,7 +1844,7 @@ def cmd_test(a):
         info = f"промпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else "")
         tg("sendMessage", {"chat_id": admin, "text": info[:4000]})
     if quiz:                                                        # ближайшая воскресная викторина — посмотреть, как она выглядит
-        q = quiz[0]; img, prompt, problems = quiz_image(q)
+        restart_clock(); q = quiz[0]; img, prompt, problems = quiz_image(q)
         if img: sent, notes = send_quiz(admin, q, img, quiz_tags(q, plan)); problems += notes
         else: sent = False
         tg("sendMessage", {"chat_id": admin, "text": (f"{'🧪 ТЕСТ · викторина' if sent else '❌ Викторина не отправилась:'} №{q['id']}\nпромпт:\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else ""))[:4000]})
@@ -1167,6 +1873,11 @@ def cmd_check(a):
     if env("CF_ACCOUNT_ID") and env("CF_API_TOKEN"):
         p, info = llm_prompt("Сом годинами стоїть у засідці біля колоди в глибокій ямі.")
         line(bool(p), "Cloudflare: модель-«сценарист» " + (f"работает ({info})" if p else f"не ответила: {info}"))
+    if me and env("CHANNEL_ID"):
+        say("✅ комментарии к каналу подключены: по средам бот добавляет к посту вопрос" if has_comments(env("CHANNEL_ID")) else "ℹ️ группа с комментариями к каналу не подключена: вопросов подписчикам не будет")
+    off = refs_off()
+    try: ok = bool(ref_photo("northern pike")); say(f"✅ образцы рыб скачиваются; включены для видов: {len(set(REFS) - off)} из {len(REFS)}")
+    except Exception as e: say("ℹ️ образец рыбы сейчас не скачался, картинки будут рисоваться без него:", e)
     n = len(load_quiz(a.quiz)); say(f"✅ викторины по воскресеньям: вопросов {n}" if n else "ℹ️ викторин нет: файл quiz_uk.csv не найден, по воскресеньям выходят обычные посты")
     say("\nИтог: " + ("всё в порядке 🎉" if not bad else f"проблем: {bad} — см. строки с ❌")); return 1 if bad else 0
 
@@ -1187,13 +1898,14 @@ def main():
     ap.add_argument("--plan", default=str(HERE / "plan_uk.csv")); ap.add_argument("--state", default=str(HERE / "state.json")); ap.add_argument("--quiz", default=str(HERE / QUIZ_FILE))
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("post"); p.add_argument("--force", action="store_true"); p.add_argument("--dry-run", action="store_true")
-    t = sub.add_parser("test"); t.add_argument("--count", type=int, default=5); t.add_argument("--n", type=int, default=0)
+    t = sub.add_parser("test"); t.add_argument("--count", type=int, default=5); t.add_argument("--n", type=int, default=0); t.add_argument("--fish", default="")
     sub.add_parser("check"); sub.add_parser("whoami")
     a = ap.parse_args()
     try: return {"post": cmd_post, "test": cmd_test, "check": cmd_check, "whoami": cmd_whoami}[a.cmd](a)
     except Exception as e:
         say("❌ ошибка:", mask(e))
         if a.cmd == "post" and not getattr(a, "dry_run", False): alert(f"❌ Автопостинг упал: {mask(e)}\nСостояние не менялось — следующий запуск попробует снова.")
+        if a.cmd == "test": alert(f"❌ Тест не получился: {mask(e)}")
         return 1
 
 if __name__ == "__main__":
