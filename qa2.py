@@ -23,12 +23,17 @@ if rows:
             small = ImageOps.exif_transpose(Image.open(f"w/{o['i']:03d}.jpg")).convert("RGB"); a = det(small, "fish. human hand. person. ruler.", .3)
             o["fish"] = sum("fish" in l for _, l, _ in a); o["hands"] = round(max([s for s, l, _ in a if "hand" in l or "person" in l] or [0]), 2); o["ruler"] = round(max([s for s, l, _ in a if "ruler" in l] or [0]), 2)
             url = M["thumb"].replace("/500px-", "/1920px-") if o["w"] > 1920 else M["url"]; big = ImageOps.exif_transpose(Image.open(__import__("io").BytesIO(get(url)))).convert("RGB")
-            # сторона головы: форма хвоста и поиск головы и хвоста на снимке
-            geo = "L" if o["tr"][0] > max(1.12, o["tl"][0]) else "R" if o["tl"][0] > max(1.12, o["tr"][0]) else ("L" if o["thickL"] > 1.25 * o["thickR"] else "R" if o["thickR"] > 1.25 * o["thickL"] else "?")
-            c0, st = scene.cut_fish(big, ses, "R", o["ang"]); g, p = on_grey(c0); W = g.size[0]; h = det(g, "head of a fish. tail fin.", .2); mx = lambda b: (b[0] + b[2]) / 2 / W; sm = lambda b: (b[2] - b[0]) / W < .6
-            hd = [mx(b) for s, l, b in h if "head" in l and sm(b)]; tl = [mx(b) for s, l, b in h if "tail" in l and sm(b)]; votes = ([("R" if hd[0] > .5 else "L")] if hd else []) + ([("L" if tl[0] > .5 else "R")] if tl else []) + ([geo] if geo != "?" else [])
-            o["votes"] = "".join(votes) + "/" + geo
-            if not votes or len(set(votes)) > 1: no(o, "голова непонятно где"); continue
+            # сторона головы: голосуют форма хвоста, поиск головы, хвоста и глаза на вырезке
+            forkless = key in ("wels_catfish", "eel", "burbot", "weatherfish", "round_goby", "ruffe"); geo = "L" if o["tr"][0] > max(1.12, o["tl"][0]) else "R" if o["tl"][0] > max(1.12, o["tr"][0]) else ("L" if o["thickL"] > 1.25 * o["thickR"] else "R" if o["thickR"] > 1.25 * o["thickL"] else "?")
+            c0, st = scene.cut_fish(big, ses, "R", o["ang"]); g, p = on_grey(c0); W = g.size[0]; mx = lambda b: (b[0] + b[2]) / 2 / W; sm = lambda b, k=.6: (b[2] - b[0]) / W < k; V = {}
+            h = det(g, "head of a fish. tail fin.", .2); hd = [mx(b) for s, l, b in h if "head" in l and sm(b)]; tl = [mx(b) for s, l, b in h if "tail" in l and sm(b)]; ey = [mx(b) for s, l, b in det(g, "eye.", .15) if sm(b, .16)]
+            if hd: V["H"] = "R" if hd[0] > .5 else "L"
+            if tl: V["T"] = "L" if tl[0] > .5 else "R"
+            if ey and abs(ey[0] - .5) > .12: V["E"] = "R" if ey[0] > .5 else "L"
+            if geo != "?" and not forkless: V["G"] = geo
+            r_, l_ = sum(v == "R" for v in V.values()), sum(v == "L" for v in V.values()); o["votes"] = "".join(k + v for k, v in V.items()) + "/" + geo
+            if not (max(r_, l_) >= 2 and (min(r_, l_) == 0 or (max(r_, l_) >= 3 and min(r_, l_) == 1))): no(o, "голова непонятно где " + o["votes"]); continue
+            votes = ["R" if r_ > l_ else "L"]
             head = votes[0]; c = c0.transpose(Image.FLIP_LEFT_RIGHT) if head == "L" else c0; g, p = on_grey(c); W, H = g.size
             e = [(s, b) for s, l, b in det(g, "eye.", .15) if (b[2] - b[0]) / W < .16 and mx(b) > .55]; o["eye"] = [round(((e[0][1][0] + e[0][1][2]) / 2 - p) / c.size[0], 3), round(((e[0][1][1] + e[0][1][3]) / 2 - p) / c.size[1], 3), round((e[0][1][2] - e[0][1][0]) / c.size[0], 3), round(e[0][0], 2)] if e else None
             f = [(s, b) for s, l, b in det(g, "dorsal fin.", .2) if (b[2] - b[0]) / W < .7 and (b[3] - b[1]) / H < .7]; o["dors"] = [round((b[0] + b[2]) / 2 / W, 2) for s, b in f[:1]] + [round((b[1] + b[3]) / 2 / H, 2) for s, b in f[:1]]
@@ -59,7 +64,9 @@ if rows:
                 worse = a if good[a]["Lorig"] <= good[b]["Lorig"] else b; no(good[worse], f"двойник {good[b if worse == a else a]['i']}")
                 if worse == a: break
     good = [o for o in good if "bad" not in o]; good.sort(key=lambda o: -(o["q"] + o["q2"] - o["soft"] * .5 + min(o["Lorig"], 2000) / 20000 + min(o["sp"], .5) * .1))
-json.dump([o["i"] for o in rows if "bad" not in o], open("cuts/ok.json", "w"))
+BAD = {"draw": .35, "dead": .45, "blood": .45, "hand": .3, "stuffed": .45, "toy": .3, "part": .3, "hook": .4}
+ok_ = lambda o: "bad" not in o and o["rank"] <= 6 and o["sp"] >= .04 and all(o["cl"].get(k, 0) < v for k, v in BAD.items())
+json.dump([o["i"] for o in sorted((o for o in rows if ok_(o)), key=lambda o: -(o["q"] + o["q2"] - o["soft"] * .5 + min(o["Lorig"], 2000) / 20000 + min(o["sp"], .5) * .1))], open("cuts/ok.json", "w"))
 for o in rows:
     if "bad" in o: continue
     M = meta[str(o["i"])]; print("СНИМОК " + json.dumps({"key": key, **{k: o.get(k) for k in ("i", "title", "w", "h", "Lorig", "cut", "q", "q2", "soft", "ratio", "body", "ang", "cs", "votes", "head", "eye", "dors", "sp", "rank", "top3", "cl", "fish", "hands", "ruler", "lum", "blown", "dark", "sat", "use")}, "lic": M["lic"], "licurl": M["licurl"], "artist": M["artist"], "attr": M["attr"], "user": M["user"], "desc": M["desc"][:140]}, ensure_ascii=False))

@@ -47,11 +47,14 @@ def shape(m):
         hull = float(len(p) / ConvexHull(p[:: max(1, len(p) // 20000)]).volume)
     except Exception: pass
     return dict(L=round(L), Lrel=round(L / W, 3), ratio=round(L / float((up + dn).max()), 2), body=round(L / float(np.percentile(t, 97)), 2), ang=round(ang, 1), tl=[round(x, 3) for x in a_], tr=[round(x, 3) for x in b_], thickL=round(float(t[:15].mean() / L), 3), thickR=round(float(t[-15:].mean() / L), 3), solid=round(hull or 0, 3))
-rows = json.load(open("top/index.json"))[key]; rows = [r for r in rows if r["score"] >= .3][:LIMIT]; os.makedirs("w", exist_ok=True); out = []; why = {}
+ALL = json.load(open("top/index.json"))[key]; first = [r for r in ALL if r["score"] >= .3][:110]; WEAK = {"wels_catfish", "eel", "burbot", "sterlet", "weatherfish", "sabrefish", "grayling", "zander", "bream", "barbel", "ruffe", "gudgeon", "round_goby", "sturgeon", "tench", "silver_carp", "grass_carp", "salmon", "minnow"}
+P = lambda r, k: r["p"].get(k, 0)
+rest = [r for r in ALL if r not in first and P(r, "hand") < .55 and P(r, "draw") < .35 and P(r, "food") < .35 and P(r, "museum") < .4 and P(r, "map") < .2 and P(r, "land") < .5 and P(r, "boat") < .5 and P(r, "other") < .4 and P(r, "eggs") < .4 and P(r, "head") < .7]
+rest.sort(key=lambda r: -(P(r, "dead") + P(r, "plain") + P(r, "aqua") + P(r, "under") - .5 * P(r, "hand"))); rows = (first if key in WEAK else []) + rest[:LIMIT]; print("второй круг:", key, "всего", len(ALL), "первых", len(first), "остальных", len(rest)); os.makedirs("w", exist_ok=True); out = []; why = {}
 def no(k): why[k] = why.get(k, 0) + 1
 t0 = time.time()
 for i, r in enumerate(rows):
-    if time.time() - t0 > 3000: print("время вышло на", i); break
+    if time.time() - t0 > 4200: print("время вышло на", i); break
     url = r["thumb"].replace("/500px-", "/1280px-") if r["w"] > 1280 else r["url"]; b = get(url)
     if not b: no("не скачалось"); continue
     f = f"w/{i:03d}"; open(f + ".jpg", "wb").write(b)

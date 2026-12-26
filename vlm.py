@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 """«Глаза»: зрячая модель описывает картинки словами. vlm.py cuts <вид> — вырезки; vlm.py scenes <папка> — пустые сцены; vlm.py final <папка> — готовые картинки."""
-import base64, glob, io, json, os, subprocess, sys, time, urllib.request
+import base64, glob, io, json, os, re, subprocess, sys, time, urllib.request
 from PIL import Image
-mode, arg = sys.argv[1], sys.argv[2]; N = int(os.environ.get("VLM_N", "16"))
-subprocess.run("mkdir -p /tmp/ll && cd /tmp/ll && gh release download -R ggml-org/llama.cpp -p '*bin-ubuntu-x64.*' --clobber && (for f in *.zip; do [ -f \"$f\" ] && unzip -oq \"$f\"; done; for f in *.tar.gz; do [ -f \"$f\" ] && tar xzf \"$f\"; done; true)", shell=True, check=True)
+mode, arg = sys.argv[1], sys.argv[2]; D = sys.argv[3] if len(sys.argv) > 3 else "cuts"; TAG = sys.argv[4] if len(sys.argv) > 4 else ""; N = int(os.environ.get("VLM_N", "16"))
+def fetch_server():
+    """Готовая сборка llama.cpp: берём из свежих выпусков первую подходящую для обычного Linux x64."""
+    H = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "User-Agent": "divna"}; seen = []
+    rel = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=12", headers=H), timeout=60).read())
+    for r in rel:
+        for a in r["assets"]:
+            n = a["name"]; seen.append(n)
+            if re.search(r"(ubuntu|linux)", n) and re.search(r"(x64|x86_64|amd64)", n) and not re.search(r"vulkan|sycl|rocm|cuda|cann|openvino|hip|arm|s390|kleidi|opencl|webgpu|noavx", n) and re.search(r"\.(zip|tar\.gz|tgz|tar\.xz|tar\.zst)$", n):
+                f = "/tmp/ll/" + n; os.makedirs("/tmp/ll", exist_ok=True); open(f, "wb").write(urllib.request.urlopen(urllib.request.Request(a["browser_download_url"], headers={"User-Agent": "divna"}), timeout=300).read())
+                subprocess.run(["unzip", "-oq", f, "-d", "/tmp/ll"] if n.endswith(".zip") else ["tar", "xf", f, "-C", "/tmp/ll"], check=True); print("сборка", n); return
+    print("подходящей сборки нет:", seen[:40]); sys.exit(1)
+fetch_server()
 srv = subprocess.check_output("find /tmp/ll -name llama-server -type f | head -1", shell=True, text=True).strip(); os.chmod(srv, 0o755)
 p = subprocess.Popen([srv, "-hf", "Qwen/Qwen3-VL-4B-Instruct-GGUF:Q8_0", "-t", "4", "-c", "6144", "--port", "8088", "--no-webui"], stdout=open("/tmp/srv.log", "w"), stderr=subprocess.STDOUT, env={**os.environ, "LD_LIBRARY_PATH": os.path.dirname(srv)})
 for _ in range(300):
@@ -19,9 +30,9 @@ def ask(im, q):
     body = {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()}}, {"type": "text", "text": text + " Answer in English as JSON."}]}], "temperature": 0, "max_tokens": 420, "response_format": {"type": "json_schema", "json_schema": {"name": "a", "schema": {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}}}}
     r = urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8088/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}), timeout=900); return json.loads(json.loads(r.read())["choices"][0]["message"]["content"])
 if mode == "cuts":
-    for i in json.load(open("cuts/ok.json"))[:N]:
-        c = Image.open(f"cuts/{i:03d}.png"); pad = int(.05 * c.size[0]); g = Image.new("RGB", (c.size[0] + 2 * pad, c.size[1] + 2 * pad), (118, 134, 130)); g.paste(c, (pad, pad), c)
-        try: print("ГЛАЗА " + json.dumps({"key": arg, "i": i, **ask(g, CUT)}, ensure_ascii=False), flush=True)
+    for i in (json.load(open(D + "/ok.json"))[:N] if os.path.exists(D + "/ok.json") else []):
+        c = Image.open(f"{D}/{i:03d}.png"); pad = int(.05 * c.size[0]); g = Image.new("RGB", (c.size[0] + 2 * pad, c.size[1] + 2 * pad), (118, 134, 130)); g.paste(c, (pad, pad), c)
+        try: print("ГЛАЗА " + json.dumps({"key": arg, "tag": TAG, "i": i, **ask(g, CUT)}, ensure_ascii=False), flush=True)
         except Exception as e: print("ГЛАЗА ошибка", arg, i, type(e).__name__, str(e)[:120], flush=True)
 else:
     for f in sorted(glob.glob(arg + "/*.jpg")):
