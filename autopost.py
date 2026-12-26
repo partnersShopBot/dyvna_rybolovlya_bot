@@ -1347,7 +1347,8 @@ def paint(model, prompt, files, budget, size=None):
 # каждый раз рисует новую. Меняются сцена, фото, размер, поворот и сторона, поэтому одинаковых картинок нет. Сборка картинки — в scene.py.
 FISH_FILE = "fish.json"
 FISH_LIBS = ("pillow==13.0.0", "numpy==2.5.3", "onnxruntime==1.29.0")
-CUT_MODEL = ("https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx", "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a")   # вырезает рыбу; лицензия Apache-2.0
+CUT_MODEL = (("https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx", "https://huggingface.co/tomjackson2023/rembg/resolve/main/isnet-general-use.onnx", "https://huggingface.co/fofr/comfyui/resolve/main/rembg/isnet-general-use.onnx"),
+             "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a")   # вырезает рыбу (лицензия Apache-2.0): адрес, запасные адреса и контрольная сумма файла
 SCENE_SIZE = (1152, 864)
 SCENE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"      # сцена без рыбы: ≈ 100–160 нейронов вместо 3 300
 SCENE_CHAIN = (SCENE_MODEL, "@cf/black-forest-labs/flux-1-schnell", "@cf/black-forest-labs/flux-2-klein-9b", DEFAULT_IMAGE_MODEL, BACKUP_IMAGE_MODEL)
@@ -1459,11 +1460,14 @@ def fish_tools():
     import onnxruntime as ort
     sys.path.insert(0, str(HERE)) if str(HERE) not in sys.path else None
     import scene
-    f = Path(env("CUT_MODEL_FILE", os.path.join(tempfile.gettempdir(), "isnet-general-use.onnx"))); url, sha = CUT_MODEL; sha = env("CUT_MODEL_SHA", sha)
+    f = Path(env("CUT_MODEL_FILE", os.path.join(tempfile.gettempdir(), "isnet-general-use.onnx"))); urls, sha = CUT_MODEL; sha = env("CUT_MODEL_SHA", sha); urls = (env("CUT_MODEL_URL"),) if env("CUT_MODEL_URL") else urls; errs = []
     if not (f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() == sha):
-        _, raw, _ = http("GET", env("CUT_MODEL_URL", url), timeout=120, tries=3, budget=BUDGET_MAIN)
-        if hashlib.sha256(raw).hexdigest() != sha: raise ApiError(200, "модель вырезки скачалась с ошибкой")
-        f.write_bytes(raw)
+        for url in urls:
+            try: _, raw, _ = http("GET", url, timeout=120, tries=2, budget=BUDGET_MAIN)
+            except Exception as e: errs.append(str(e)[:120]); continue
+            if hashlib.sha256(raw).hexdigest() == sha: f.write_bytes(raw); break
+            errs.append("файл скачался с ошибкой")
+        else: raise ApiError(0, "модель вырезки не скачалась: " + "; ".join(errs))
     o = ort.SessionOptions(); o.enable_cpu_mem_arena = False; o.enable_mem_pattern = False
     _FISH["tools"] = (scene, ort.InferenceSession(str(f), o, providers=["CPUExecutionProvider"])); return _FISH["tools"]
 

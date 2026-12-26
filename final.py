@@ -23,8 +23,8 @@ else:
     def look(img):
         im = Image.open(io.BytesIO(img)); b = io.BytesIO(); im.resize((896, 672)).save(b, "JPEG", quality=90); u = "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
         r = A.cf_run(A.LOOK_MODEL, {"task": "query", "question": "Describe this picture in three sentences: what fish is in it, what is around it, and does anything look strange or unnatural?", "reasoning": False, "temperature": 0, "max_tokens": 160, "image": u}, tries=1); return str((r or {}).get("answer"))
-    jobs = [("викторина 7", A.quiz_fish(next(q for q in Q if q["id"] == "7")))]
-    for n in sys.argv[2:]: r = next(r for r in PLAN if r["n"] == n); jobs.append((f"пост №{n} {A.headline(r['text'])[:60]}", A.fish_plan(r["text"])))
+    jobs = [("викторина 7", A.quiz_fish(next(q for q in Q if str(q["id"]) == "7")))]
+    for n in sys.argv[2:]: r = next(r for r in PLAN if str(r["n"]) == n); jobs.append((f"пост №{n} {A.headline(r['text'])[:60]}", A.fish_plan(r["text"])))
     for name, plan in jobs:
         A.restart_clock(); A.SPENT.clear(); A.TAKEN.clear(); t = time.time()
         try: img, d = A.fish_picture(plan)
