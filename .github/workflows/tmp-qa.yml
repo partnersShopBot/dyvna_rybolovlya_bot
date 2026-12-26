@@ -1,0 +1,25 @@
+name: Временно — отбор фото
+on:
+  push:
+    branches: [tmp-qa]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        key: [tench, silver_carp]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v5
+        with: { name: top, path: top, run-id: 51985454965, github-token: '${{ github.token }}' }
+      - run: pip install -q pillow numpy scipy onnxruntime
+      - run: python3 qa1.py ${{ matrix.key }}
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy
+      - run: python3 qa2.py ${{ matrix.key }}
