@@ -1,0 +1,20 @@
+name: Временно — пробные сцены
+on:
+  push:
+    branches: [tmp-fon]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -c "import PIL, sys; print('Pillow уже есть', PIL.__version__)" || true; python3 -c "import numpy; print('numpy уже есть', numpy.__version__)" || true; python3 --version; pip3 --version
+      - run: python3 probe.py
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: out, path: out, retention-days: 5 }
