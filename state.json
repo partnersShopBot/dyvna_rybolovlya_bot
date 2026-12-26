@@ -1,7 +1,6 @@
 {
- "next_index": 12,
+ "next_index": 13,
  "posted_slots": [
-  "2026-12-14-pm",
   "2026-12-15-pm",
   "2026-12-16-pm",
   "2026-12-17-pm",
@@ -12,7 +11,8 @@
   "2026-12-22-pm",
   "2026-12-23-pm",
   "2026-12-24-pm",
-  "2026-12-25-pm"
+  "2026-12-25-pm",
+  "2026-12-26-pm"
  ],
  "log": [
   {
@@ -118,6 +118,14 @@
    "photo": true,
    "prompt_src": "llm:@cf/meta/llama-3.1-8b-instruct-fp8-fast",
    "prompt": "Close-up of metal fishing sinkers of different shapes on dark wood. Scene: Close-up of metal fishing sinkers of different shapes on dark wood, a few shiny silver jig heads with soft plastic lures attached lying next to them, photorealistic photo, natural light, sharp focus, high detail. Most important: sinkers clearly visible in the picture."
+  },
+  {
+   "n": 13,
+   "slot": "2026-12-26-pm",
+   "at": "2026-12-26T15:06:04+00:00",
+   "photo": false,
+   "prompt_src": "template",
+   "prompt": "Fishing rod bending over a wooden pier by the water, close-up of the carbon rod blank. Most important: fishing rod clearly visible in the picture, photorealistic photo, natural light, sharp focus, high detail"
   }
  ],
  "held": [],
