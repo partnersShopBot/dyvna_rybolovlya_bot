@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Кто писал боту (chat id)
         continue-on-error: true
         env:
@@ -24,4 +24,5 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_TEXT_MODELS: ${{ vars.CF_TEXT_MODELS }}
+          REFS_OFF: ${{ vars.REFS_OFF }}
         run: python3 autopost.py check

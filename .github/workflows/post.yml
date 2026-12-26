@@ -26,7 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}   # самое свежее состояние: запуск, который ждал в очереди, увидит, что пост уже вышел
 
       - name: Публикация
         env:
@@ -37,6 +39,7 @@ jobs:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_IMAGE_MODEL: ${{ vars.CF_IMAGE_MODEL }}
           CF_TEXT_MODELS: ${{ vars.CF_TEXT_MODELS }}
+          REFS_OFF: ${{ vars.REFS_OFF }}
         run: python3 autopost.py post ${{ inputs.force && '--force' || '' }}
 
       - name: Сохранить прогресс (state.json)

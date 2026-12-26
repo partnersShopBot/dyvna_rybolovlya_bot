@@ -1,13 +1,29 @@
-name: 2. Тест — 5 фото в личку
+name: 2. Тест — фото в личку
 
-# Присылает в ВАШ личный чат 5 пробных постов (разные рубрики) с фото и промптами.
-# В канал ничего не публикуется, прогресс плана не меняется. Стоит ~400 «нейронов» из 10 000 в сутки.
+# Рисует одну картинку с выбранной рыбой и присылает её в ВАШ личный чат: сначала образец (настоящее фото), потом то, что нарисовала модель.
+# В канал ничего не публикуется, план не меняется. Один тест тратит чуть больше трети бесплатного дневного лимита Cloudflare, поэтому запускайте его не чаще раза в день.
+# Рыба с образцом не понравилась — образец можно выключить без замены файлов: Settings → Secrets and variables → Actions → Variables → New variable,
+# имя REFS_OFF, значение — рыба или несколько через запятую (например: щука, окунь); слово «все» выключает образцы для всех рыб.
 on:
   workflow_dispatch:
     inputs:
-      count:
-        description: 'Сколько пробных постов прислать'
-        default: '5'
+      fish:
+        description: 'Какую рыбу проверить'
+        type: choice
+        default: лящ
+        options:
+          - лящ
+          - щука
+          - окунь
+          - короп
+          - судак
+          - плотва
+          - карась
+          - жерех
+          - головень
+          - форель
+          - минь
+          - лин
 
 concurrency:
   group: autopost
@@ -18,8 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - name: Тестовые посты
+      - uses: actions/checkout@v5
+      - name: Картинка в личку
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
@@ -27,5 +43,6 @@ jobs:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_IMAGE_MODEL: ${{ vars.CF_IMAGE_MODEL }}
           CF_TEXT_MODELS: ${{ vars.CF_TEXT_MODELS }}
-          COUNT: ${{ inputs.count }}
-        run: python3 autopost.py test --count "$COUNT"
+          REFS_OFF: ${{ vars.REFS_OFF }}
+          FISH: ${{ inputs.fish }}
+        run: python3 autopost.py test --fish "$FISH"
