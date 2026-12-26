@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 """«Глаза»: зрячая модель описывает картинки словами. vlm.py cuts <вид> — вырезки; vlm.py scenes <папка> — пустые сцены; vlm.py final <папка> — готовые картинки."""
-import base64, glob, io, json, os, subprocess, sys, time, urllib.request
+import base64, glob, io, json, os, re, subprocess, sys, time, urllib.request
 from PIL import Image
 mode, arg = sys.argv[1], sys.argv[2]; N = int(os.environ.get("VLM_N", "16"))
-subprocess.run("mkdir -p /tmp/ll && cd /tmp/ll && gh release download -R ggml-org/llama.cpp -p '*bin-ubuntu-x64.*' --clobber && (for f in *.zip; do [ -f \"$f\" ] && unzip -oq \"$f\"; done; for f in *.tar.gz; do [ -f \"$f\" ] && tar xzf \"$f\"; done; true)", shell=True, check=True)
+def fetch_server():
+    """Готовая сборка llama.cpp: берём из свежих выпусков первую подходящую для обычного Linux x64."""
+    H = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "User-Agent": "divna"}; seen = []
+    rel = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=12", headers=H), timeout=60).read())
+    for r in rel:
+        for a in r["assets"]:
+            n = a["name"]; seen.append(n)
+            if re.search(r"(ubuntu|linux)", n) and re.search(r"(x64|x86_64|amd64)", n) and not re.search(r"vulkan|sycl|rocm|cuda|cann|openvino|hip|arm|s390|kleidi|opencl|webgpu|noavx", n) and re.search(r"\.(zip|tar\.gz|tgz|tar\.xz|tar\.zst)$", n):
+                f = "/tmp/ll/" + n; os.makedirs("/tmp/ll", exist_ok=True); open(f, "wb").write(urllib.request.urlopen(urllib.request.Request(a["browser_download_url"], headers={"User-Agent": "divna"}), timeout=300).read())
+                subprocess.run(["unzip", "-oq", f, "-d", "/tmp/ll"] if n.endswith(".zip") else ["tar", "xf", f, "-C", "/tmp/ll"], check=True); print("сборка", n); return
+    print("подходящей сборки нет:", seen[:40]); sys.exit(1)
+fetch_server()
 srv = subprocess.check_output("find /tmp/ll -name llama-server -type f | head -1", shell=True, text=True).strip(); os.chmod(srv, 0o755)
 p = subprocess.Popen([srv, "-hf", "Qwen/Qwen3-VL-4B-Instruct-GGUF:Q8_0", "-t", "4", "-c", "6144", "--port", "8088", "--no-webui"], stdout=open("/tmp/srv.log", "w"), stderr=subprocess.STDOUT, env={**os.environ, "LD_LIBRARY_PATH": os.path.dirname(srv)})
 for _ in range(300):
