@@ -3,17 +3,19 @@
 
 Один запуск = максимум один пост. Расписание задаёт GitHub Actions (cron),
 а здесь — «ворота»: пост выходит только в окне 17:00–20:00 по Киеву и только один раз в сутки (первый запуск в окне публикует,
-остальные видят, что пост уже вышел). Если до 20:00 поста нет — запустите вручную: Actions → Автопост → Run workflow (с галочкой). Для поста бесплатная модель Cloudflare пишет описание сцены,
-вторая модель рисует фото, бот публикует фото с текстом поста в подписи.
+остальные видят, что пост уже вышел). Если до 20:00 поста нет — запустите вручную: Actions → Автопост → Run workflow (с галочкой).
 
-Только стандартная библиотека Python 3.9+. Команды:
+Картинка к посту о рыбе собирается так: рыба вырезается с настоящего фото (список снимков — fish.json), воду вокруг неё рисует модель, всё соединяет scene.py.
+Картинку к остальным постам (снасти, погода, водоём) рисует модель целиком; рыб она не рисует.
+
+Нужен Python 3.9+; библиотеки для картинок бот ставит сам. Команды:
   post   [--force] [--dry-run]   опубликовать следующий пост (если сейчас «окно» и оно свободно)
-  test   [--fish щука]           прислать в личный чат образец и пробную картинку для этой рыбы (состояние не меняется)
-  check                          проверить токены и права
+  test   [--fish щука]           прислать в личный чат пробную картинку с этой рыбой (состояние не меняется)
+  check                          проверить токены, права и сборку картинок
   whoami                         показать id чатов, которые писали боту
 """
 from __future__ import annotations
-import argparse, base64, csv, datetime as dt, hashlib, html, http.client as hc, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
+import argparse, base64, csv, datetime as dt, hashlib, html, http.client as hc, io, json, os, random, re, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 from pathlib import Path
 
 try:
@@ -33,34 +35,34 @@ DEFAULT_TEXT_MODELS = ("@cf/meta/llama-3.1-8b-instruct-fp8-fast,"
                        "@cf/qwen/qwen3.8-27b")          # если Cloudflare отключит первую, бот сам перейдёт к следующей
 STYLE = "photorealistic photo, natural light, sharp focus, high detail"
 RUBRIC_PROMPTS = {   # запасные описания, если модель-«сценарист» недоступна
-    "Риба": "underwater close-up of a freshwater fish among aquatic plants, sunlight rays in clear water",
+    "Риба": "clear lake water seen from below among green aquatic plants, sunlight rays",
     "Водойма": "calm lake at sunrise with mist over the water and reeds, quiet shoreline landscape",
     "Снасті": "close-up of a fishing reel and rod with braided line on a wooden pier, shallow depth of field",
     "Принади": "assortment of fishing lures and baits on a wooden table, macro shot",
-    "Хижак": "pike striking a lure underwater, dramatic light, sharp detail",
+    "Хижак": "wobbler lure in clear green water beside sunken branches, dramatic light, sharp detail",
     "Ехолот": "fish finder screen on a boat console with a calm lake in the background",
     "Короп": "carp fishing setup on a lake shore at dawn, rods on a rod pod, morning mist",
     "Зимова": "frosty riverbank at sunrise with a fishing rod leaning on a post, snow and soft light",
     "Нахлист": "fly fishing rod and hand-tied flies on a mountain river bank, shallow depth of field",
-    "гумор": "tiny fish in a big empty bucket next to rubber boots on a wooden pier, humorous still life, no people",
+    "гумор": "big empty bucket next to rubber boots on a wooden pier, humorous still life, no people",
     "Лайфхаки": "fishing hooks, line, pliers and tools laid out neatly on a workbench, top view",
 }
 DEFAULT_SCENE = "fishing rod on a quiet lake shore at sunrise, mist over the water"
 SYSTEM_PROMPT = (
     "You write prompts for a text-to-image model. The user message has a short fishing fact in Ukrainian "
-    "and sometimes 'Hints' with the exact English names of fish and tackle it mentions. "
+    "and sometimes 'Hints' with the exact English names of the tackle it mentions. "
     "Reply with ONE English paragraph of at most 45 words and nothing else: one concrete photograph that illustrates the fact. "
     "Rules: describe only what a camera would see (subject, water, light, close-up or wide). "
     "Use the exact English names from the hints. "
     "Do NOT invent places, countries, seasons, species or objects that the fact does not mention. "
     "Do NOT retell the fact or explain mechanisms. "
-    "If the fact is abstract, show the typical scene for it: the fish, the lure, or a calm lake or river. "
-    "If a fish is named, show exactly ONE fish of that species, whole, side view, alone: no other fish, no school of fish, no other animals. "
+    "If the fact is abstract, show the typical scene for it: the tackle, or a calm lake or river. "
+    "Never put a fish in the picture, even if the fact names one: show the place, the water or the tackle instead. "
     "No people, text, logos or diagrams. No preface, no quotes."
 )
 FEWSHOT = [
-    {"role": "user", "content": "Fact: Щука стоїть у засідці біля очерету й різко атакує здобич.\nHints (use these exact English names): щука = northern pike"},
-    {"role": "assistant", "content": "A single northern pike motionless among green reeds in clear shallow water, side view of the whole fish, sunlight streaming through the water, underwater photo."},
+    {"role": "user", "content": "Fact: Туман над водою ховає рибалку від риби, тому на світанку вона підходить до берега."},
+    {"role": "assistant", "content": "Thick white fog over a quiet lake at dawn, dark reeds at the shore, a fishing rod resting on a wooden pier, soft cold light."},
     {"role": "user", "content": "Fact: Блешня «in-line» починає обертатися в ту саму мить, коли торкається води.\nHints (use these exact English names): блешня = spoon lure"},
     {"role": "assistant", "content": "A shiny silver spoon lure spinning just below the surface of a calm river, small ripples and droplets around it, soft morning light, close-up."},
 ]
@@ -84,65 +86,7 @@ SPECIES = [  # (как называем по-украински, по-англи
     ("підлящик", "blue bream", r"підлящик\w*"), ("стерлядь", "sterlet", r"стерляд\w*"), ("гірчак", "bitterling", r"гірчак\w*"),
     ("рибець", "vimba", r"рибец\w*|рибц\w*"),
 ]
-LOOK = {  # внешность рыбы для рисующей модели: 4–6 спокойных проверенных примет (FishBase, Wikipedia, рыбоохранные службы), без преувеличений и без названий других рыб
-    "wels catfish": ("a long body with slimy scaleless dark green-brown mottled skin and a pale yellowish-white belly, a broad flat head with very small eyes and a wide mouth, two long barbels on the upper jaw and four shorter barbels on the lower jaw, a small dorsal fin set far forward and a long anal fin that reaches the tail", r"barbel"),
-    "northern pike": ("a long slim olive-green body with rows of pale yellow spots, a whitish belly, a long flat duck-bill snout with sharp teeth, and one dorsal fin set far back near the tail", r"duck"),
-    "perch": ("a greenish-gold body with five to eight wide dark vertical bars, a white belly, a tall spiny front dorsal fin and a soft rear dorsal fin, and orange-red pelvic and anal fins", r"bars"),
-    "zander": ("a long slim grey-green body with faint dark vertical bands, a white belly, large glassy eyes, a pointed head with two fang-like front teeth, two dorsal fins with rows of black spots, and pale pelvic and anal fins", r"glassy|fang"),
-    "common carp": ("a large thick golden-olive body with big scales, thick lips with two pairs of barbels, one long dorsal fin, and yellowish-orange lower fins", r"barbel"),
-    "bream": ("a deep flat body about two and a half times as long as it is deep, a humped back rising behind a small head, a small dark eye, a short blunt snout with a small downturned mouth, a dark olive-brown back and dull golden-bronze sides with small neat scales, one short pointed triangular dorsal fin just behind the middle of the back, a very long anal fin, a deeply forked tail and dark grey-brown fins", r"humped back|bronze"),
-    "roach": ("a silvery body with a bluish back and a white belly, a red eye, red-orange fins, and a dorsal fin above the pelvic fins", r"red eye"),
-    "crucian carp": ("a deep oval golden-bronze body with a greenish back and regular large scales, a small head with a small eye and a small mouth with thin lips, one long low dorsal fin that runs along most of the back, dull reddish fins and a slightly notched tail", r"long low dorsal"),
-    "silver crucian": ("a deep silver-grey body with a darker olive-grey back and large neat scales, a small head with a small mouth and no barbels, one long dorsal fin with a straight edge that runs along most of the back, grey fins and a slightly forked tail", r"silver-grey"),
-    "trout": ("a slim streamlined body with many small dark spots, a pale belly, a small adipose fin near the tail and a nearly square tail", r"adipose"),
-    "rainbow trout": ("a slim silvery body with a pink-red stripe along the side, small black spots on the back, sides and tail, and a small adipose fin", r"pink"),
-    "brown trout": ("a slim golden-brown body with black spots and red spots with pale rings, a cream belly, and a small adipose fin", r"red spots"),
-    "salmon": ("a streamlined silver body with a blue-grey back, a few small black spots above the side line, a small pointed head, a small adipose fin and a slightly forked tail", r"silver"),
-    "grayling": ("a slim silvery-grey body with small black spots, a small head with a small mouth, and a large tall dorsal fin with rows of dark spots and a reddish edge", r"tall dorsal"),
-    "burbot": ("a long body tapering to the tail, olive-brown skin with dark marbled blotches, a flat head with a wide mouth, one barbel under the chin, a long second dorsal fin and a rounded tail", r"barbel|marbled"),
-    "tench": ("a dark olive-brown back and brownish-bronze sides, skin covered with very fine tiny scales like a fine-grained texture under a layer of slime, a small bright orange-red eye, an elongated thickset body with a deep thick tail stalk, a small triangular head with a blunt snout and a small mouth with fleshy lips and one tiny barbel at each corner, thick fleshy opaque dark fins with rounded edges and no visible spiky rays, a short high rounded dorsal fin in the middle of the back, large rounded pelvic fins, and a broad tail fin with an almost straight edge", r"orange-red eye|olive-brown"),
-    "asp": ("a long silvery body with a dark green-blue back, a pointed head with a large mouth and a jutting lower jaw, and grey fins", r"lower jaw"),
-    "chub": ("a thick round body with a broad blunt head, large silvery-brass scales with dark edges, a dark tail and orange-red lower fins", r"dark edges"),
-    "ruffe": ("a small olive-brown body with dark spots, a yellowish belly, large glassy eyes, a small downturned mouth, and one long spiny dorsal fin with rows of black spots", r"spiny"),
-    "eel": ("a long thin rounded body with smooth slimy skin, a dark olive-brown back and a yellowish belly, a small head with small eyes, and one long fin running around the tail", r"long thin"),
-    "sturgeon": ("a long grey body without scales but with rows of bony plates along the back and sides, a pointed snout with four barbels underneath, a mouth on the underside of the head, and a tail with a longer upper lobe", r"plates"),
-    "bleak": ("a small slim flat silver body, a pointed head, a large eye, a small upturned mouth, pale fins and a forked tail", r"upturned"),
-    "silver carp": ("a deep silver body with tiny scales, a large head with eyes set low, an upturned mouth, and a white belly", r"eyes set low"),
-    "wild carp": ("a long muscular golden body with large regular scales, a brownish-green back, thick lips with two pairs of barbels, one long dorsal fin and reddish lower fins", r"barbel"),
-    "grass carp": ("a long thick olive-silver body with large dark-edged scales, a broad blunt head, a terminal mouth, a short dorsal fin and grey fins", r"dark-edged"),
-    "white bream": ("a deep flat shiny silver body, a large eye, orange-red bases of the pectoral and pelvic fins, grey dorsal and tail fins and a forked tail", r"orange-red bases"),
-    "round goby": ("a small brownish-grey body with dark blotches, a large head, eyes set high on top of the head, a black spot on the first dorsal fin, and pelvic fins joined into a round disc on the belly", r"black spot"),
-    "sabrefish": ("a long slim flat silver body with a straight back and a curved belly, an upturned mouth, long pointed pectoral fins and pale fins", r"upturned"),
-    "ide": ("a thick silvery body with a greyish-olive back, a small head, yellow eyes, reddish lower fins and a forked tail", r"yellow eyes"),
-    "common barbel": ("a long slim bronze-brown body with a pale belly, a long snout with thick lips and four barbels, a mouth on the underside, and orange-tinged fins", r"four barbels"),
-    "gudgeon": ("a small long round body, brownish above and silvery on the sides with a row of dark spots, one barbel at each corner of the mouth, and spotted fins", r"barbel"),
-    "volga pikeperch": ("a small slim silvery-grey body with clear dark vertical bars, large glassy eyes, two dorsal fins with dark spots, and pale fins", r"glassy"),
-    "weatherfish": ("a long thin rounded brown body with dark and yellowish stripes along it, small eyes, short barbels around the mouth and a rounded tail", r"stripes"),
-    "rudd": ("a deep golden-green body, a yellow-orange eye, an upturned mouth, a dorsal fin set behind the pelvic fins, and red lower fins and tail", r"upturned"),
-    "blue bream": ("a slim flat pale silver body, a small eye, a small upturned mouth, a long anal fin and pale fins", r"upturned"),
-    "sterlet": ("a small slim grey body with rows of whitish bony plates, a long narrow pointed snout with fringed barbels underneath, a whitish belly and a tail with a longer upper lobe", r"plates"),
-    "bitterling": ("a tiny deep silver body with a grey-green back, a thin green-blue stripe along the rear half of the side, and pale orange fins", r"stripe"),
-    "vimba": ("a slim silver body with a dark blue-grey back, a rounded snout above a small mouth on the underside, a long anal fin and reddish bases of the lower fins", r"snout"),
-}
-LATIN = {  # научные названия: помогают рисующей модели не путать виды
-    "wels catfish": "Silurus glanis", "northern pike": "Esox lucius", "perch": "Perca fluviatilis", "common carp": "Cyprinus carpio",
-    "zander": "Sander lucioperca", "bream": "Abramis brama", "roach": "Rutilus rutilus", "crucian carp": "Carassius carassius", "silver crucian": "Carassius gibelio",
-    "rainbow trout": "Oncorhynchus mykiss", "brown trout": "Salmo trutta", "salmon": "Salmo salar",
-    "grayling": "Thymallus thymallus", "burbot": "Lota lota", "tench": "Tinca tinca", "asp": "Leuciscus aspius", "chub": "Squalius cephalus",
-    "ruffe": "Gymnocephalus cernua", "eel": "Anguilla anguilla", "sturgeon": "Acipenser", "bleak": "Alburnus alburnus",
-    "silver carp": "Hypophthalmichthys molitrix", "wild carp": "Cyprinus carpio", "grass carp": "Ctenopharyngodon idella",
-    "white bream": "Blicca bjoerkna", "round goby": "Neogobius melanostomus", "sabrefish": "Pelecus cultratus", "ide": "Leuciscus idus",
-    "common barbel": "Barbus barbus", "gudgeon": "Gobio gobio", "volga pikeperch": "Sander volgensis", "weatherfish": "Misgurnus fossilis",
-    "rudd": "Scardinius erythrophthalmus", "blue bream": "Ballerus ballerus", "sterlet": "Acipenser ruthenus", "bitterling": "Rhodeus amarus",
-    "vimba": "Vimba vimba",
-}
-DRAW_NAME = {  # как называть рыбу в промпте, если английское название сбивает рисующую модель
-    "crucian carp": "crucian",   # «carp» тянет к коропу
-    "bream": "freshwater bronze bream", "white bream": "freshwater silver bream", "blue bream": "freshwater blue bream",   # просто «bream» — это и морской лещ (дорада)
-    "roach": "roach fish", "asp": "asp fish", "ide": "ide fish",   # иначе это ещё и таракан, змея и просто непонятное слово
-}
-NO_GENERIC = {"tench"}          # для этих видов не добавлять общую фразу про пропорции: приметы идут сразу за названием
-# слова, которые в сцене означают ДРУГУЮ рыбу: если на картинке должна быть одна рыба, они вычищаются
+# рыбу рисующая модель не рисует, поэтому из описания сцены вычищаются и названия видов, и эти слова
 OTHER_FISH = ["pike", "catfish", "carp", "trout", "salmon", "bass", "perch", "eel", "sturgeon", "herring", "shark", "goldfish", "koi",
               "minnow", "bream", "roach", "zander", "walleye", "tuna", "cod", "barracuda", "snake"]
 TACKLE = [
@@ -182,7 +126,7 @@ def reject_reason(p, text):
 # Рисующая модель слушает начало промпта, поэтому предмет поста (лёд, поводок, катушка, жабры, гроза…) ставится ПЕРВОЙ фразой.
 # Тема берётся из первого предложения поста (это его заголовок), и только если там её нет — из остального текста.
 # Виды: env — место и погода; thing — предмет крупным планом (рыба не рисуется, если её нет в заголовке);
-#       part — часть тела рыбы; act — что рыба делает. {fish} заменяется на рыбу из поста.
+#       part — часть тела рыбы; act — что рыба делает. К темам part и act картинку собирает раздел «рыба с фото» (макет и сцена — FISH_VIEW), первая фраза там не нужна.
 TOPICS = (
     # лёд и зима
     ("ice_hole", "env", r"\bлун(?:к\w*|ок)\b|\bополон\w*|\bрятувал(?:к\w*|ок)\b|\bльодобур\w*|\bпешн\w*", "A round hole drilled through thick white ice on a frozen lake, dark water inside the hole, ice shavings around it", "ice hole"),
@@ -517,9 +461,9 @@ TOPICS_EXTRA = {
     "newyear": ("env", "Small fir tree with warm lights on a snowy lake shore at dusk, fishing rod leaning on a wooden bench beside it, frozen lake behind", "small fir tree with lights"),
     "fisherday": ("env", "Bright summer sunrise over a calm lake, two fishing rods on a wooden pier, light mist on the water", "sunrise and fishing rods"),
 }
-# здесь рыба рядом выглядела бы нелепо или закрыла бы главное
+# в этих темах рыбы на картинке нет, даже если она названа в посте: главное там другое
 _NO_FISH = {"cirrus", "strider", "pressure", "cold", "chem", "front", "dam", "citylight", "train", "ship", "cows", "powerplant", "gulls", "mirage", "bridge", "magnet", "newyear", "fisherday"}
-# вид над водой: рыбу рисуем в нижней половине кадра и только если о ней сам пост (названа в заголовке)
+# вид над водой: рыба появляется, только если о ней сам пост (названа в заголовке); тогда сцена — та же погода, но из-под воды
 _ABOVE = {"snow", "frost", "storm", "fog", "rain", "rainbow_oil", "flood", "wind", "eclipse", "calm", "cloud", "moon", "night", "dawn", "heat", "autumn", "spring", "reeds",
           "bloom", "clay", "whirl", "rapids", "current", "angler", "water", "ice_top", "icejam", "spring_ice", "shuga", "reeds_ice", "foam", "dew", "ash", "smoke", "bioglow",
           "beaver", "peat", "dust", "rustwater", "overhang", "cliff", "oxbow", "limestone", "ice_hole", "shade", "ripples"}
@@ -790,9 +734,7 @@ ALT_LEADS = {
     "superglue": ("Drop of clear glue hanging from a small tube above a tight fishing knot, macro photo",),
 }
 _LIGHT = ("warm low evening light", "soft light of an overcast day", "fresh early morning light", "clear bright daylight")
-_WATER = ("clear green water with thin sun rays", "amber-brown river water with sunken leaves on the bottom", "deep blue-green water with a dark background", "clear water over pebbles and sand")
 _LIT = re.compile(r"night|dark|dim|sun|dawn|light|glow|moon|sunrise|morning|evening|underwater|\bwater,|bottom, under", re.I)
-_WET = re.compile(r"green|clear|dark|dim|cold|surface|splash|current|ice|jump|bottom", re.I)
 
 def pick_of(text, k, salt=""): return zlib.crc32((salt + (text or "")).encode("utf-8")) % k
 RECENT_POSTS = 20    # на сколько последних постов смотреть, чтобы картинки не повторялись
@@ -800,35 +742,17 @@ RECENT = []      # промпты последних постов, от стар
 def last_seen(fragment):
     """Место последней картинки с этой фразой среди недавних; -1 — недавно не было."""
     return max((i for i, p in enumerate(RECENT) if fragment in p), default=-1)
-def fish_label(en):
-    """Как рыба называется в промпте: «northern pike (Esox lucius)»."""
-    lat = LATIN.get(en); return DRAW_NAME.get(en, en).split(",")[0] + (f" ({lat})" if lat else "")
-def with_fish(lead, en):
-    """Название рыбы вместо {fish}; «a eel» превращается в «an eel»."""
-    return re.sub(r"\b([Aa]) (?=(?:asp|eel|ide)\b)", r"\1n ", lead.replace("{fish}", fish_label(en)))
-_SKIN = {   # рыбы без заметной чешуи: в теме «чешуя» показываем кожу, иначе модель дорисует крупную чешую
-    "tench": "smooth slimy skin", "eel": "smooth wet skin", "weatherfish": "smooth striped skin", "burbot": "smooth marbled skin", "wels catfish": "smooth wet skin", "sturgeon": "rows of bony plates", "sterlet": "rows of bony plates"}
-def skin(key, lead, word, en):
-    if key != "scales" or en not in _SKIN: return lead, word
-    return re.sub(r"scales and skin pattern|skin pattern and scales|scales", _SKIN[en], lead), _SKIN[en]
 def views(key, lead, word):
     """Все варианты картинки для темы: [(первая фраза, что должно быть видно), …]."""
     return [(lead, word)] + [v if isinstance(v, tuple) else (v, word) for v in ALT_LEADS.get(key, ())]
-def vary(key, lead, word, text, en=None):
+def vary(key, lead, word, text):
     """Вариант картинки зависит от текста поста (при повторном запуске — тот же). Если такая же картинка недавно выходила, берётся следующий, а если выходили все — самый давний."""
     vs = views(key, lead, word); k = pick_of(text, len(vs)); vs = vs[k:] + vs[:k]
-    if not RECENT or len(vs) == 1: return vs[0]
-    en = (en or fish_for(text, key)[0][0][1]) if any("{fish}" in v[0] for v in vs) else ""
-    return min(vs, key=lambda v: last_seen(with_fish(v[0], en) if en else v[0]))
+    return vs[0] if not RECENT or len(vs) == 1 else min(vs, key=lambda v: last_seen(v[0]))
 def setting(kind, lead, text):
-    """Короткая добавка: свет для снимков предметов, вода для рыб. Только если первая фраза сама этого не задаёт."""
+    """Короткая добавка: свет для снимков предметов. Только если первая фраза сама его не задаёт."""
     if kind == "thing" and not _LIT.search(lead): return f" Light: {_LIGHT[pick_of(text, 4, 'l')]}."
-    if kind in ("part", "act") and "{fish}" in lead and not _WET.search(lead): return f" Water: {_WATER[pick_of(text, 4, 'w')]}."
     return ""
-# Предмет, рядом с которым рыбе место есть (приманка в воде, насекомое, ракушки): рыба рисуется возле него. Возле остальных предметов (миска, стол, фонарь) рыбы нет.
-_FISH_BY = {"spoon": "Right behind it in the same water:", "lure": "Right behind it in the same water:", "wobbler": "Right behind it in the same water:", "softlure": "Right behind it in the same water:",
-            **{k: "Right behind it in the same water:" for k in ("spinner", "spinnerbait", "bladebait", "pilker", "tailspinner", "swimbait", "softcraw", "mandula", "foamfish", "streamer", "flasher", "redlure", "winterspoon")},
-            "topwater": "Just under the surface behind it:", "froglure": "Just under the surface below it:", "insect": "Just under the surface below it:", "mayfly": "Just under the surface below it:", "mollusc": "Next to them:", "feederbasket": "Next to it in the water:"}
 SCENE_OF = {}   # текст поста -> тема из столбца scene (заполняет load_plan); она важнее автоматического определения
 _TOPICS = [(k, kind, re.compile(rx, re.I), lead, word) for k, kind, rx, lead, word in TOPICS]
 _BY_KEY = {**{t[0]: (t[0], t[1], t[3], t[4]) for t in TOPICS}, **{k: (k,) + v for k, v in TOPICS_EXTRA.items()}}
@@ -875,70 +799,33 @@ def fish_for(text, key=None):
     """Рыба для картинки: первая названная в посте; если вид не назван — подходящая по смыслу (хищник или мирная), каждый раз реальный вид."""
     sp = find_terms(SPECIES, text, 1)
     if sp: return sp, True
-    t = text or ""; hunter = re.search(r"\bхижак|\bхижа\b|\bхижі", t, re.I); carp = re.search(r"\bкороп|\bкарпф?іш|\bбойл", t, re.I)
+    t = text or ""; hunter = re.search(r"\bхижак|\bхижа\b|\bхижі|\bприманк|\bблешн|\bвоблер|\bпоппер|\bджиг|\bвертушк|\bтвістер|\bспінінг|\bбалансир|\bжерлиц|\bсилікон", t, re.I); carp = re.search(r"\bкороп|\bкарпф?іш|\bбойл", t, re.I)
     pool = _ANY_HUNTER if hunter else ("common carp",) if carp else _ANY_BY_KEY.get(key, _ANY_PEACE)
     en = pool[pick_of(t, len(pool), "f")]
     return [(en, en)], False
 
-def compose(text, scene, rubric="", base=None):
-    """Промпт для любого поста: 1) главное поста, 2) рыба с проверенными приметами (если она нужна), 3) сцена «сценариста», 4) напоминание о главном."""
-    ms = main_scene(text); sp, named = fish_for(text, ms[0] if ms else None); en = sp[0][1]
-    if not ms:
-        if named: return enforce_species(scene or f"in clear freshwater, underwater photo, {STYLE}", sp)
-        return scene or rubric_prompt(rubric)
-    key, kind, lead, word, _ = ms; lead, word = skin(key, lead, word, en)
-    short = DRAW_NAME.get(en, en).split(",")[0]; lat = LATIN.get(en); look = LOOK.get(en)
-    one = f" The {short} has {look[0]}." if look else ""
-    tail = setting(kind, lead, text) + f" Most important: {word} clearly visible in the picture."
-    head = find_terms(SPECIES, headline(text), 1)
-    if kind == "thing":
-        rest = scrub_fish(scene or "")
-        out = lead + "."
-        if head and key in _FISH_BY: lead, word = _BY_KEY[key][2:4]; tail = setting(kind, lead, text) + f" Most important: {word} clearly visible in the picture."; out = lead + (", in clear water" if "water" not in lead else "") + f". {_FISH_BY[key]} " + enforce_species("", head).replace(", the only fish in the picture", ", the only real fish in the picture")
-    elif kind == "env":
-        fish = named and key not in _NO_FISH and (key not in _ABOVE or bool(head))
-        rest = scrub_fish(scene or "", en if fish else None, short); out = lead + "."
-        if key in _NO_FISH: base = None
-        if fish or base:
-            if key in _ABOVE: out = lead + ", in the upper half of the picture. In the lower half, under the water:"
-            if not base: out += " " + enforce_species("", sp)
-    else:
-        rest = scrub_fish(scene or "", en, short)
-        out = with_fish(lead, en) + "."
-        if "{fish}" in lead: out += ("" if key == "school" else " Only one fish in the picture, realistic natural proportions.") + one
-    if base: out += " " + base
-    return out + (f" Scene: {rest}." if rest and not base else "") + tail
+def compose(text, scene, rubric=""):
+    """Описание картинки без рыбы: 1) главное поста, 2) сцена «сценариста», 3) напоминание о главном."""
+    ms = main_scene(text); rest = scrub_fish(scene or "")
+    if not ms: return (rest + ("" if "photo" in rest.lower() else f", {STYLE}")) if len(rest) > 25 else rubric_prompt(rubric)
+    key, kind, lead, word, _ = ms
+    if "{fish}" in lead: return fish_look(text, key if key in FISH_VIEW else "fishany", "")[3]      # пост о рыбе, а снимка нет: только вода
+    return lead + "." + (f" Scene: {rest}." if rest else "") + setting(kind, lead, text) + f" Most important: {word} clearly visible in the picture."
 
-def scrub_fish(p, en=None, short=None):
-    """Убирает из сцены названия всех рыб, кроме en, и «стаи рыб»."""
+def scrub_fish(p):
+    """Убирает из описания сцены названия всех рыб и «стаи рыб»: рыбу модель не рисует."""
     if not p: return ""
-    scene = re.sub(r"\b(?:freshwater\s+)?" + re.escape(en) + r"(?:\s+fish)?\b", short, p, flags=re.I) if en and short and short != en else p
-    en = en or ""
-    others = {e for _, e, _ in SPECIES if e != en and not (en and (e.lower() in en.lower() or en.lower() in e.lower()))}
-    others |= {w for w in OTHER_FISH if w not in en.lower()}
-    ADJ = r"(?:(?:small|large|big|huge|young|little|european|northern|common|striped|silver|golden)\s+){0,2}"
-    for w in sorted(others, key=len, reverse=True):
+    scene = p; names = {e for _, e, _ in SPECIES} | set(OTHER_FISH); ADJ = r"(?:(?:small|large|big|huge|young|little|european|northern|common|striped|silver|golden)\s+){0,2}"
+    for w in sorted(names, key=len, reverse=True):
         W = re.escape(w)
         scene = re.sub(r"\b(?:an?\s+|the\s+)?" + ADJ + W + r"-(?:like|shaped)(?:\s+fish(?:es)?)?", " ", scene, flags=re.I)        # «pike-like fish»
         scene = re.sub(r"(?:\s*,|\s+and|\s+with|\s+or)\s+(?:an?\s+|the\s+|two\s+|several\s+)?" + ADJ + W + r"(?:es|s)?\b", " ", scene, flags=re.I)   # «… and a perch»
         scene = re.sub(r"\b(?:an?\s+|the\s+)?" + ADJ + W + r"(?:es|s)?\b(?:\s+(?:and|with)\b)?", " ", scene, flags=re.I)
     scene = re.sub(r"\b(?:with\s+|and\s+)?(?:a\s+)?(?:school|shoal|group|swarm)\s+of\s+(?:small\s+|tiny\s+)?fish(?:es)?\b", " ", scene, flags=re.I)
-    scene = re.sub(r"\b(?:with\s+|and\s+)?(?:other|small|tiny|baitfish|little)\s+fish(?:es)?(?:\s+(?:nearby|around|in the distance|in the background))?\b", " ", scene, flags=re.I)
+    scene = re.sub(r"\b(?:with\s+|and\s+)?(?:an?\s+|the\s+)?(?:single|one|other|small|tiny|baitfish|little|big|large)\s+fish(?:es)?(?:\s+(?:nearby|around|in the distance|in the background))?\b", " ", scene, flags=re.I)
+    scene = re.sub(r"\b(?:an?\s+|the\s+)?fish(?:es)?\b(?!\s*(?:finder|scale|net|-))", " ", scene, flags=re.I)                 # просто «a fish»; эхолот (fish finder) остаётся
     scene = re.sub(r"\s+([,.])", r"\1", re.sub(r"\s{2,}", " ", scene)).strip(" ,.")
-    scene = re.sub(r"(?:,\s*){2,}", ", ", scene)
-    return scene
-
-def enforce_species(p, species):
-    """На картинке ровно одна рыба — первая из поста. Её название, латинское название и проверенные приметы ставятся В НАЧАЛО промпта
-    (рисующая модель сильнее слушает начало), а названия других рыб и «стаи рыб» из сцены вычищаются, чтобы не получался гибрид."""
-    if not species: return p
-    en = species[0][1]; look = LOOK.get(en); lat = LATIN.get(en)
-    dn = DRAW_NAME.get(en, en); short = dn.split(",")[0]
-    lead = f"A single {short}" + (f" ({lat})" if lat else "") + (dn[len(short):] if dn != short else "") + ("" if en in NO_GENERIC else ", realistic natural proportions and normal-sized fins") + ", the only fish in the picture, side view of the whole fish."
-    if look: lead += f" The {short} has {look[0]}."
-    if p.startswith(lead): return p
-    scene = scrub_fish(p, en, short)
-    return lead + (" Scene: " + scene + "." if scene else "")
+    return re.sub(r"(?:,\s*){2,}", ", ", scene)
 
 # ───────────────────────── утилиты ─────────────────────────
 def say(*a): print(*a, flush=True)
@@ -1274,29 +1161,27 @@ def pick_quiz(quiz, plan, st, day):
     week = {e.get("n") for e in st.get("log", [])[-6:]}                 # шесть постов после прошлой викторины
     return next((q for q in good if q["post"] in week), None) or (good[0] if good else None)
 
-QUIZ_WATER = ("in clear freshwater near the bottom, soft daylight, water plants in the background", "in green river water above a stony bottom, thin sun rays from above", "beside sunken branches in quiet lake water, soft light")
+def quiz_fish(q):
+    """Рыба для викторины: (вид, макет, сцена, описание) или None. Столбец image — рыба («щука»), тема («weeds») или тема с рыбой («scales:короп»)."""
+    key, _, fish = q["image"].partition(":"); t = q["question"]; sp = find_terms(SPECIES, fish or t, 1)
+    if key not in _BY_KEY: return fish_plan(t, "fishany", (find_terms(SPECIES, key, 1) or [("плотва", "roach")])[0][1])                # просто рыба
+    kind = _BY_KEY[key][1]
+    if key not in FISH_VIEW or kind == "thing" or (kind == "env" and not (sp and key not in _NO_FISH and key not in _ABOVE)): return None
+    return fish_plan(t, key, (sp or fish_for(t, key)[0])[0][1])
 def quiz_prompt(q):
-    """Промпт картинки: столбец image — тема («weeds»), рыба («щука») или тема с рыбой («scales:короп»)."""
-    key, _, fish = q["image"].partition(":")
-    sp = find_terms(SPECIES, fish or q["question"], 1)
-    if key not in _BY_KEY:                                             # просто рыба
-        sp = find_terms(SPECIES, key, 1) or [("плотва", "roach")]
-        if sp[0][1] == "wels catfish": k = q["id"] % len(CATFISH_PROMPTS); return min(CATFISH_PROMPTS[k:] + CATFISH_PROMPTS[:k], key=lambda p: last_seen(p[:120]))
-        k = pick_of(q["question"], len(QUIZ_WATER)); return enforce_species(min(QUIZ_WATER[k:] + QUIZ_WATER[:k], key=last_seen), sp) + f" Underwater photo, {STYLE}"
-    _, kind, lead, word = _BY_KEY[key]; en = (sp or fish_for(q["question"], key)[0])[0][1]
-    lead, word = skin(key, *vary(key, lead, word, q["question"], en), en); extra = setting(kind, lead, q["question"])
-    if kind in ("part", "act"):
-        short = DRAW_NAME.get(en, en).split(",")[0]
-        p = with_fish(lead, en) + "."
-        if "{fish}" in lead: p += ("" if key == "school" else " Only one fish in the picture, realistic natural proportions.") + (f" The {short} has {LOOK[en][0]}." if en in LOOK else "")
-    else:
-        p = lead + "."
-        if kind == "env" and sp and key not in _NO_FISH and key not in _ABOVE: p += " " + enforce_species("", sp)
-    return p + extra + f" Most important: {word} clearly visible in the picture. {STYLE}"
+    """Описание картинки к вопросу: у рыбных вопросов — сцена, в которую встанет рыба, у остальных — сама картинка."""
+    p = quiz_fish(q)
+    if p: return p[3]
+    key = q["image"].partition(":")[0]; _, kind, lead, word = _BY_KEY[key]; lead, word = vary(key, lead, word, q["question"])
+    return lead + "." + setting(kind, lead, q["question"]) + f" Most important: {word} clearly visible in the picture. {STYLE}"
 
 def quiz_image(q):
-    """(картинка|None, промпт, проблемы). Без картинки викторина не выходит, поэтому попыток две."""
-    p = quiz_prompt(q)[:1900]; problems = []; FAILED.clear()
+    """(картинка|None, описание, проблемы). Без картинки викторина не выходит, поэтому попыток две."""
+    problems = []; FAILED.clear(); TAKEN.clear(); plan = quiz_fish(q); p = quiz_prompt(q)[:1900]
+    if plan and fish_photos(plan[0]):
+        try: img, p2 = fish_picture(plan); return img, p2, problems + take_notes()
+        except Exception as e: problems.append(f"рыба с фото: {e}")
+    if plan: p = plan[3]                                                # рыбу взять неоткуда — только вода, выдуманной рыбы не будет
     for _ in range(2):
         try: img = gen_image(p); return img, p, problems + take_notes()
         except Exception as e: problems.append(f"фото-модель: {e}")
@@ -1329,13 +1214,14 @@ def send_quiz(chat, q, img, tags):
 
 # ───────────────────────── Cloudflare Workers AI ─────────────────────────
 DEAD = set()     # модели, которые Cloudflare отключил насовсем (ответ 410 / код 5028)
+SPENT = []       # (модель, сколько нейронов списано) — Cloudflare сообщает это в каждом ответе
 def cf_run(model, payload, tries=3, files=None, budget=BUDGET_ALL):
     acc, tok = env("CF_ACCOUNT_ID"), env("CF_API_TOKEN")
     if not acc or not tok: raise ApiError(0, "не заданы CF_ACCOUNT_ID / CF_API_TOKEN")
     url = f"{env('CF_API_BASE', 'https://api.cloudflare.com/client/v4')}/accounts/{acc}/ai/run/{model}"
     if "flux-2" in model: body, ct = multipart(payload, files or {}); timeout, tries = 150, 2      # FLUX.2 принимает только форму (multipart), не JSON
     else: body, ct, timeout = json.dumps(payload).encode(), "application/json", 90
-    try: _, raw, h = http("POST", url, {"Authorization": f"Bearer {tok}", "Content-Type": ct}, body, timeout=timeout, tries=tries, budget=budget)
+    try: _, raw, h = http("POST", url, {"Authorization": f"Bearer {tok}", "Content-Type": ct}, body, timeout=timeout, tries=tries, budget=budget); SPENT.append((model, next((v for k, v in h.items() if k.lower() == "cf-ai-neurons"), "?")))
     except ApiError as e:
         if e.status == 410 or "5028" in str(e): DEAD.add(model)
         raise
@@ -1362,11 +1248,10 @@ def clean_prompt(s):
 
 def llm_prompt(text):
     """Английский промпт из украинского текста поста. Возвращает (prompt, model) или (None, ошибки)."""
-    sp, tk = find_terms(SPECIES, text, 1), find_terms(TACKLE, text, 2)   # на картинке одна рыба: первая названная в посте
-    hints = [f"{u} = {e}" + (f" ({LOOK[e][0]})" if e in LOOK else "") for u, e in (sp + tk)][:3]
+    hints = [f"{u} = {e}" for u, e in find_terms(TACKLE, text, 2)]
     user = f"Fact: {text}" + (f"\nHints (use these exact English names): {'; '.join(hints)}" if hints else "")
     ms = main_scene(text)
-    if ms: user += f"\nMain visual (describe exactly this, start with it): {ms[2].replace('{fish}', fish_for(text, ms[0])[0][0][1])}"
+    if ms: user += f"\nMain visual (describe exactly this, start with it): {ms[2]}"
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}] + FEWSHOT + [{"role": "user", "content": user}]
     errs = []
     for m in text_models():
@@ -1381,65 +1266,40 @@ def llm_prompt(text):
             errs.append(f"{m}: {e}")
     return None, "; ".join(errs)
 
-# Сом: если сцену придумывает «сценарист», рисующая модель часто рисует его спереди и сверху — с чешуёй и лишними усами. Для постов, где из рыб
-# назван только сом, берём два промпта, проверенных вручную (вид сбоку, рыба целиком, засада на дне). Какой из двух — зависит от текста поста
-# (одинаково при каждом запуске). Посты, где сом назван вместе с другой рыбой, идут обычным путём.
-CATFISH_PROMPTS = (
-    "A huge wels catfish lying motionless in ambush on the river bottom beside a sunken log, side view of the whole fish. "
-    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
-    "Murky green water with small roach fish in the distance, photorealistic underwater photo, natural light, sharp focus, high detail",
-    "A huge wels catfish lying motionless in ambush on the river bottom, side view of the whole fish, eel-like long body, smooth scaleless mottled skin, "
-    "wide flat head, two long whisker-like barbels, a very long anal fin. "
-    "Murky green water, photorealistic underwater photo, natural light, sharp focus, high detail",
-    "A huge wels catfish resting in a deep river hole among large dark stones, side view of the whole fish. "          # описание сома то же, меняется только место
-    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
-    "Dim greenish water, photorealistic underwater photo, natural light, sharp focus, high detail",
-    "A huge wels catfish lying under an overhanging river bank with tree roots, side view of the whole fish. "
-    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
-    "Murky brown-green water, photorealistic underwater photo, natural light, sharp focus, high detail",
-)
-
-def catfish_prompt(text):
-    """Готовый промпт, если из рыб в посте назван только сом; иначе None. CATFISH_FIXED=0 отключает (для тестов и отладки)."""
-    if env("CATFISH_FIXED", "1") == "0": return None
-    sp = find_terms(SPECIES, text, 2)
-    if len(sp) == 1 and sp[0][1] == "wels catfish":
-        k = pick_of(text, len(CATFISH_PROMPTS)); return min(CATFISH_PROMPTS[k:] + CATFISH_PROMPTS[:k], key=lambda p: last_seen(p[:120]))      # чередуются
-    return None
-
 def rubric_prompt(rubric):
     for key, scene in RUBRIC_PROMPTS.items():
         if key.lower() in (rubric or "").lower(): return f"{scene}, {STYLE}"
     return f"{DEFAULT_SCENE}, {STYLE}"
 
-DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-dev"   # бесплатно в пределах 10 000 нейронов в сутки: одна картинка ≈ 3 300, с образцом рыбы ≈ 3 700
+DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-dev"   # снасти, погода, водоём: одна картинка ≈ 3 300 из 10 000 бесплатных нейронов в сутки
 BACKUP_IMAGE_MODEL = "@cf/leonardo/lucid-origin"           # запасная, если основная не ответила: ≈ 2 800
 IMAGE_CHAIN = (DEFAULT_IMAGE_MODEL, BACKUP_IMAGE_MODEL, "@cf/black-forest-labs/flux-2-klein-9b", "@cf/black-forest-labs/flux-1-schnell")   # по очереди, пока одна не ответит
-MODEL_NAMES = {DEFAULT_IMAGE_MODEL: "FLUX.2 Dev", BACKUP_IMAGE_MODEL: "Lucid Origin", IMAGE_CHAIN[2]: "FLUX.2 Klein", IMAGE_CHAIN[3]: "FLUX.1 Schnell"}
+MODEL_NAMES = {DEFAULT_IMAGE_MODEL: "FLUX.2 Dev", BACKUP_IMAGE_MODEL: "Lucid Origin", IMAGE_CHAIN[2]: "FLUX.2 Klein", IMAGE_CHAIN[3]: "FLUX.1 Schnell", "@cf/black-forest-labs/flux-2-klein-4b": "FLUX.2 Klein 4B"}
 IMG_SIZE = 1024
 IMG_NOTES = []   # почему рисовала запасная модель: попадёт в сообщение владельцу
 
 def image_model(): return env("CF_IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
 
-def image_params(model, prompt):
+def image_params(model, prompt, size=None):
     """Параметры рисующей модели: у FLUX.2 размер и steps, у FLUX.1 только steps ≤ 8, у Leonardo (Lucid Origin, Phoenix) — размер и num_steps."""
+    W, H = size or (IMG_SIZE, IMG_SIZE)
     if "flux-2" in model:
-        p = {"prompt": prompt[:3000], "width": IMG_SIZE, "height": IMG_SIZE}
+        p = {"prompt": prompt[:3000], "width": W, "height": H}
         if "klein" not in model: p["steps"] = int(env("IMAGE_STEPS", "22"))     # 22 шага: картинка, тест и запасная модель вместе укладываются в суточный лимит
         return p
     if "flux" in model: return {"prompt": prompt[:2000], "steps": int(env("IMAGE_STEPS", "8"))}
     n = int(env("IMAGE_STEPS", "20"))
-    p = {"prompt": prompt[:2000], "width": IMG_SIZE, "height": IMG_SIZE, "num_steps": n}
+    p = {"prompt": prompt[:2000], "width": W, "height": H, "num_steps": n}
     if "lucid" in model: p["steps"] = n                  # в схеме Lucid Origin есть оба поля; шлём оба с одним значением
     return p
 
 def image_cost(model):
     """Примерная цена одной картинки в «нейронах» Cloudflare (по прайсу; 0 — неизвестная модель)."""
     tiles = (IMG_SIZE // 512) ** 2
-    if "flux-2-dev" in model: return round((37.5 * tiles + 18.75) * int(env("IMAGE_STEPS", "22")))      # вместе с образцом рыбы
+    if "flux-2-dev" in model: return round(37.5 * tiles * int(env("IMAGE_STEPS", "22")))
     if "flux-2-klein-9b" in model: return 1364
     if "flux-2-klein-4b" in model: return 105
-    if "flux" in model: return round(4.8 * tiles + 9.6 * int(env("IMAGE_STEPS", "8")))
+    if "flux" in model: return 327                                     # измерено: 8 шагов
     if "lucid" in model: return 636 * tiles + 12 * int(env("IMAGE_STEPS", "20"))
     if "phoenix" in model: return 530 * tiles + 10 * int(env("IMAGE_STEPS", "20"))
     return 0
@@ -1447,93 +1307,11 @@ def image_cost(model):
 def model_name(m): return MODEL_NAMES.get(m, m.rsplit("/", 1)[-1])
 
 def why(e):
-    if "daily free allocation" in str(e): return "на сегодня закончился бесплатный лимит Cloudflare, он обновится в 02:00–03:00 по Киеву"
+    if "daily free allocation" in str(e): return "закончился бесплатный лимит Cloudflare (10 000 нейронов за сутки); он освобождается примерно через сутки после траты"
     return str(e)[:300]
 
 def take_notes():
-    out = REF_NOTES + IMG_NOTES; REF_NOTES.clear(); IMG_NOTES.clear(); return out
-
-# Образцы рыб для FLUX.2: словами точную форму рыбы модель не повторяет, поэтому вместе с описанием ей уходит настоящее фото этого вида.
-# Фото только показывается модели, в канал не попадает. Все снимки с Wikimedia Commons и отданы в общественное достояние (public domain).
-# Ключ — название рыбы в промпте (как в DRAW_NAME); если файлов два, второй берётся, когда первый не скачался. Нет рыбы в списке — рисуется только по описанию.
-# Выключить: GitHub → Settings → Secrets and variables → Actions → Variables → REFS_OFF = all (для всех) или названия через запятую, например: щука, карась.
-_CARP = ("Common_Carp_(Cyprinus_carpio)_(2)_(51222524751).jpg",)                                              # короп; Служба рыбы и дикой природы США (USFWS)
-_CRUCIAN = ("Carassius_carassius_Prague_Vltava_1.jpg", "Carassius_carassius_Prague_Vltava_2.jpg")
-_TROUT = ("Salmo_trutta_Prague_Vltava_2.jpg", "Salmo_trutta_Prague_Vltava_1.jpg")
-REFS = {
-    "freshwater bronze bream": ("Carp_bream1.jpg",                                                                # лящ, океанариум, Санкт-Петербург; автор Микова Наталия
-                                "Abramis_brama_Prague_Vltava_1.jpg"),    # этот и остальные снимки «Prague Vltava»: живые рыбы на выставке «Под гладью Влтавы», Прага, 2011; автор Karelj
-    "northern pike": ("Esox_lucius_Prague_Vltava_2.jpg", "Esox_lucius_Prague_Vltava_1.jpg"),
-    "perch": ("Perca_fluviatilis_Prague_Vltava_4.jpg", "Perca_fluviatilis_Prague_Vltava_2.jpg"),
-    "common carp": _CARP, "wild carp": _CARP,
-    "zander": ("Sander_lucioperca_1.jpg", "Zander.jpg"),                                                          # судак; автор первого снимка Elnuko
-    "roach fish": ("Rutilus_rutilus_Prague_Vltava_3.jpg",),
-    "crucian": _CRUCIAN, "silver crucian": _CRUCIAN,                                                                  # для сріблястого — фото близкого родича, отличия названы в REF_LEADS
-    "asp fish": ("Aspius_aspius_Prague_Vltava_1.jpg", "Aspius_aspius_Prague_Vltava_2.jpg"),
-    "chub": ("Squalius_cephalus_Prague_Vltava_2.jpg",),
-    "brown trout": _TROUT, "trout": _TROUT,
-    "burbot": ("Burbot_(Lota_lota)_(52880431837).jpg", "Lota_lota_GLERL_1.jpg"),                                  # минь; USFWS и NOAA
-    "tench": ("Tinca_tinca_Prague_Vltava_3.jpg", "Tinca_tinca_Prague_Vltava_1.jpg"),
-}
-REF_WORDS = {   # как можно назвать рыбу в REFS_OFF и в тесте
-    "freshwater bronze bream": ("лящ", "лещ", "bream"), "northern pike": ("щука", "pike"), "perch": ("окунь", "perch"), "common carp": ("короп", "карп", "carp"), "wild carp": ("сазан",),
-    "zander": ("судак", "zander"), "roach fish": ("плотва", "плітка", "roach"), "crucian": ("карась", "crucian"), "silver crucian": ("сріблястий карась", "silver crucian"), "asp fish": ("жерех", "asp"), "chub": ("головень", "голавль", "chub"),
-    "brown trout": ("форель", "trout"), "trout": ("форель", "trout"), "burbot": ("минь", "налим", "burbot"), "tench": ("лин", "линь", "tench"),
-}
-_FISH_NAMES = re.compile(r"\b(" + "|".join(map(re.escape, sorted({DRAW_NAME.get(e, e).split(",")[0] for _, e, _ in SPECIES}, key=len, reverse=True))) + r")\b", re.I)
-REF_LEAD = ("Create a new photograph. The attached reference photo shows a real {fish}: every {fish} in the new picture must have exactly the same body outline and body depth, "
-            "head, mouth, eyes, scales, colouring and the same number, shape, size and position of fins as the fish in the reference photo. "
-            "Do not copy the reference photo itself: new scene, new background and new light, as described next. ")
-REF_LEADS = {"silver crucian": ("Create a new photograph. The attached reference photo shows a golden crucian, a close relative of the {fish}. Every {fish} in the new picture must have the same head, mouth, eyes and scales "
-             "and the same number and position of fins as the fish in the reference photo, but a silver-grey body with a darker grey back, grey fins and a slightly longer, less rounded outline. "
-             "Do not copy the reference photo itself: new scene, new background and new light, as described next. ")}
-REF_NOTE = "Картинка нарисована без образца рыбы"
-REF_NOTES = []; _REF_CACHE = {}
-REF_LIMIT = 60    # секунд на скачивание образца, на все попытки вместе
-REF_BAD = set()  # рыбы, чей образец в этом запуске не скачался или не принят: второй раз не пробуем
-
-def jpeg_size(b):
-    """(ширина, высота) JPEG или None."""
-    if b[:2] != b"\xff\xd8": return None
-    i = 2
-    while i + 9 < len(b):
-        if b[i] != 0xFF: return None
-        m, n = b[i + 1], int.from_bytes(b[i + 2:i + 4], "big")
-        if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC): return int.from_bytes(b[i + 7:i + 9], "big"), int.from_bytes(b[i + 5:i + 7], "big")
-        i += 2 + n
-    return None
-
-def refs_off():
-    """Рыбы, для которых образец выключен переменной REFS_OFF."""
-    v = {x.strip().lower() for x in re.split(r"[,;]", env("REFS_OFF")) if x.strip()}
-    if v & {"all", "все", "всё", "всі", "1", "yes", "true", "да", "так"}: return set(REFS)
-    off = {k for k, words in REF_WORDS.items() if v & {k, *words}}
-    return off | ({"silver crucian"} if "crucian" in off else set())
-
-def main_fish(prompt):
-    """Рыба, названная в промпте первой (она на картинке главная), или None. Ищется целое название: «perch» не находится внутри «pikeperch»."""
-    m = _FISH_NAMES.search(prompt or ""); return m.group(1).lower() if m else None
-
-def ref_name(prompt):
-    """Главная рыба промпта, если для неё есть образец и он не выключен."""
-    f = main_fish(prompt); return f if f in REFS and f not in refs_off() else None
-
-def ref_photo(fish):
-    """Образец 500 точек по ширине (Cloudflare принимает только меньше 512×512). Не скачался ни один — ApiError."""
-    if fish in _REF_CACHE: return _REF_CACHE[fish]
-    limit = time.monotonic() - _T0[0] + REF_LIMIT                       # остальное время нужно на рисование
-    ua = {"User-Agent": f"{UA} (+https://github.com/{env('GITHUB_REPOSITORY_OWNER', 'github')}; one fish photo per day for a Telegram fishing channel)"}
-    errs = []
-    for f in REFS[fish]:
-        h = hashlib.md5(f.encode()).hexdigest(); q = urllib.parse.quote(f)
-        for url in (f"{env('REF_BASE', 'https://commons.wikimedia.org')}/wiki/Special:FilePath/{q}?width=500",
-                    f"{env('REF_BASE2', 'https://upload.wikimedia.org')}/wikipedia/commons/thumb/{h[0]}/{h[:2]}/{q}/500px-{q}"):
-            try:
-                _, raw, _ = http("GET", url, ua, timeout=25, tries=2, budget=limit); size = jpeg_size(raw)
-                if not size or max(size) >= 512 or len(raw) < 1000: raise ApiError(200, f"не подходит: {size}")
-                _REF_CACHE[fish] = raw; return raw
-            except Exception as e: errs.append(f"{f}: {e}"[:150])
-    raise ApiError(0, "образец не скачался: " + "; ".join(errs))
+    out = IMG_NOTES[:]; IMG_NOTES.clear(); return out
 
 FAILED = set()   # модели, которые на этом посте уже не ответили: второй раз их не ждём
 TOLD = set()     # отключённые модели, о которых владельцу уже написано
@@ -1543,7 +1321,7 @@ def gen_image(prompt):
     main = image_model(); last = None; reason = ""
     for m in [main] + [x for x in IMAGE_CHAIN if x != main]:
         if m in FAILED: continue
-        try: img = draw(m, prompt, BUDGET_MAIN if m == main else BUDGET_ALL)
+        try: img = paint(m, prompt, None, BUDGET_MAIN if m == main else BUDGET_ALL)
         except Exception as e:
             last = e; st_ = getattr(e, "status", 0)
             if m == main: reason = why(e)
@@ -1556,50 +1334,251 @@ def gen_image(prompt):
     if reason and not IMG_NOTES: IMG_NOTES.append(f"{model_name(main)} не ответила, запасные тоже. Причина: {reason}")
     raise last or ApiError(0, "ни одна рисующая модель не ответила")
 
-def draw(model, prompt, budget=BUDGET_ALL):
-    """Картинка одной моделью: с образцом рыбы, если он есть. Образец не скачался или модель его не приняла — та же модель рисует без него."""
-    fish = ref_name(prompt) if "flux-2" in model else None               # образцы понимает только FLUX.2
-    if fish and fish not in REF_BAD:
-        try: ref = ref_photo(fish)
-        except Exception as e: REF_BAD.add(fish); REF_NOTES.append(f"{REF_NOTE}. {str(e)[:400]}")
-        else:
-            try: return paint(model, REF_LEADS.get(fish, REF_LEAD).format(fish=fish) + prompt, {"input_image_0": ("reference.jpg", ref, "image/jpeg")}, budget)
-            except Exception as e:
-                if model in DEAD or "daily free allocation" in str(e): raise                                     # модель отключена или лимит кончился: без образца будет то же самое
-                REF_BAD.add(fish); REF_NOTES.append(f"{REF_NOTE}: с ним {model_name(model)} не ответила. {str(e)[:300]}")
-    return paint(model, prompt, None, budget)
-
-def paint(model, prompt, files, budget):
-    res = cf_run(model, image_params(model, prompt), files=files, budget=budget)
+def paint(model, prompt, files, budget, size=None):
+    res = cf_run(model, image_params(model, prompt, size), files=files, budget=budget)
     if isinstance(res, dict): res = res.get("image") or res.get("images", [None])[0]
     img = res if isinstance(res, (bytes, bytearray)) else base64.b64decode(res or "")
     if len(img) < 1000 or not (img[:3] == b"\xff\xd8\xff" or img[:8] == b"\x89PNG\r\n\x1a\n" or img[:4] == b"RIFF"):
         raise ApiError(200, "модель вернула не изображение")
     return bytes(img)
 
-def make_visual(text, rubric, gen=None):
-    """(фото|None, использованный промпт, источник промпта, список проблем)"""
-    problems = []; ms = main_scene(text); gen = gen or gen_image; FAILED.clear()
-    cat = catfish_prompt(text)
-    if cat and ms:                                             # сом: проверенный промпт + главное поста первой фразой
-        if ms[0] in ("strike", "sleep", "fishany"): pass       # засада на дне уже и есть главное
-        elif ms[1] in ("env", "part"): cat = compose(text, "", rubric, base=cat)
-        else: cat = None                                       # пост о снасти, прыжке, икре — обычный путь
-    if cat: p, src = cat, "catfish"
+# ───────────── рыба с фото в нарисованной сцене ─────────────
+# Модель рыб не рисует: форму вида она путает. Рыба вырезается с настоящего фото (список — fish.json, снимки с Wikimedia Commons), а воду вокруг неё модель
+# каждый раз рисует новую. Меняются сцена, фото, размер, поворот и сторона, поэтому одинаковых картинок нет. Сборка картинки — в scene.py.
+FISH_FILE = "fish.json"
+FISH_LIBS = ("pillow==13.0.0", "numpy==2.5.3", "onnxruntime==1.29.0")
+CUT_MODEL = ("https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx", "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a")   # вырезает рыбу; лицензия Apache-2.0
+SCENE_SIZE = (1152, 864)
+SCENE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"      # сцена без рыбы: ≈ 100–160 нейронов вместо 3 300
+SCENE_CHAIN = (SCENE_MODEL, "@cf/black-forest-labs/flux-1-schnell", "@cf/black-forest-labs/flux-2-klein-9b", DEFAULT_IMAGE_MODEL, BACKUP_IMAGE_MODEL)
+SCENE_HEAD = "Underwater photograph of an empty place. "
+SCENE_TAIL = " The middle of the frame is wide open empty water. Nothing alive in the frame, no people, no text, only what is described. Realistic photo taken by a diver, natural colours, soft haze in the distance."
+WATER = {   # сцены: что нарисовать вокруг рыбы. Рыбы, люди и животные здесь не называются вовсе
+    "open": ("Clear green lake water fading into soft haze, thin sun rays falling from the surface, a few drifting specks", "Deep blue-green lake water, light coming from above, darker water below",
+             "Amber river water in soft daylight, a blurred stony bottom far below", "Calm olive-green water, bright surface above, pale haze all around"),
+    "gravel": ("River bed of rounded pebbles and gravel along the lower edge of the frame, clear greenish water above it, thin sun rays", "Flat gravel bottom of a shallow river along the lower edge, dancing light net on the stones, clear water above"),
+    "sand": ("Rippled clean sand along the lower edge of the frame, clear pale green water above it, soft light", "Light sandy lake bottom along the lower edge, sun spots on the sand, transparent water above"),
+    "mud": ("Soft dark mud with old leaves along the lower edge of the frame, dim greenish water above it", "Silty lake bottom along the lower edge with a few thin plant stems, warm brownish-green water above"),
+    "rocks": ("Large mossy boulders and gravel on a river bottom along the lower edge and at the left side, clear cold water", "Big dark stones scattered on the bottom along the lower edge, blue-green water above, soft light"),
+    "weeds": ("Tall green water plants at the left and right sides, sunlight between the leaves, a muddy bottom below", "Dense soft waterweed along the lower edge and at one side, bright green water above it, sun rays",
+              "Long ribbon-like water plants bending in clear water at both sides of the frame"),
+    "snag": ("Sunken tree trunk with tangled branches in the background on a dark river bottom, murky olive-green water in front of it", "Old roots and drowned branches at the right side, a dark bottom along the lower edge, dim green light"),
+    "deep": ("Dark deep river pit, faint light from above, black-blue depth, dim large stones along the lower edge", "Underwater slope falling into a deep dark pit at one side, light fading into blackness"),
+    "dark": ("Very dark calm water, only a faint cold glow from the surface far above", "Almost black night water with a weak bluish light from above"),
+    "surface": ("Just below the calm surface of a lake, silver ripples seen from below in the upper part, clear green water", "Under the shining water surface at sunset, golden ripples above, warm amber water"),
+    "burst": ("Clear green water with a trail of small bright air bubbles and swirling currents, broken sun rays", "Under the lake surface where the water has just been stirred up: many small bubbles, rough ripples above, silver light"),
+    "current": ("Strong current of a clear river seen underwater, streaks of tiny bubbles flying sideways, gravel along the lower edge", "Fast greenish river water with bent water plants all pointing one way, blurred stones below"),
+    "rapids": ("Under fast white water of a mountain river: clouds of white bubbles in the upper part, clean wet stones along the lower edge, cold clear blue-green water",),
+    "clear": ("Crystal clear lake water with very far visibility, sun rays reaching the pale bottom along the lower edge",),
+    "turbid": ("Muddy brown river water with many floating specks and low visibility, weak yellowish light from above",),
+    "bloom": ("Thick green summer water full of tiny algae specks, bright green glow from the surface",),
+    "plankton": ("Green water filled with a cloud of tiny pale plankton specks, soft light from above",),
+    "bubbles": ("Many small bright air bubbles rising from a dark soft bottom through clear water",),
+    "undercut": ("Under a washed-out river bank: bare tree roots hanging into the water from the upper left corner, dark hollow behind them, a clay bottom",),
+    "springs": ("Underground spring on a lake bottom along the lower edge, clear cold water lifting grains of light sand",),
+    "shade": ("Dark shadow of a fallen tree across sunlit shallow water, bright water at one side and deep shade at the other, sandy bottom below",),
+    "shallow": ("Sunlit shallow water over a sandy bottom near the shore, bright light net on the sand, thin green plants at one side",),
+    "layers": ("Lake water with two clearly different layers: warm bright green water above, dark cold blue water below, a shimmering blurry boundary between them",),
+    "reeds": ("Underwater wall of reed stems at the left side, green light between them, a muddy bottom below",),
+    "lilies": ("Under water lilies of a quiet old river arm: round dark leaves on the surface above, long stems going down, sun beams between them",),
+    "clay": ("Steep clay river bank going down into brownish water at the left side, lumps of clay along the lower edge",),
+    "peat": ("Dark brown water of a forest peat lake like strong tea, reddish light from above, sunken twigs along the lower edge",),
+    "autumn": ("Cool dark autumn water, yellow and red fallen leaves drifting near the surface and lying on the bottom along the lower edge",),
+    "spring": ("Clear cold early spring water, flooded willow twigs with small green buds at one side, pale light",),
+    "warm": ("Warm shallow lake water at midday, blazing sun seen through the surface, bright light net on the bottom",),
+    "grey": ("Grey-green lake water under a cloudy sky, dim even light without sun rays, a few stones along the lower edge",),
+    "rain": ("Seen from below: the lake surface in the upper part covered with hundreds of small rings and pits from heavy rain, grey-green water under it",),
+    "waves": ("Under the rough surface of a windy lake, foam and bubbles pushed down by the waves in the upper part, greenish water under it",),
+    "mist": ("Pale milky morning light coming through a perfectly calm surface, soft silvery green water",),
+    "night": ("Night water lit by weak moonlight from above, dark blue shades, faint stones along the lower edge", "Dark night lake under the surface, a silvery patch of moonlight on the ripples above"),
+    "frost": ("Cold clear winter water near the shore, thin transparent ice with white cracks above, dry reed stems at one side",),
+    "ice": ("Under a thick solid sheet of white winter ice that covers the whole upper part of the frame, pale blue-green light coming through it, dark cold water below", "Looking along the rough underside of lake ice with trapped white air bubbles, dim blue-green winter water below"),
+    "icehole": ("Under thick lake ice with one round bright drilled hole in the upper part, a beam of daylight falling through it into dark water",),
+    "whirl": ("Swirling water of a river eddy: spiral streaks of tiny bubbles and leaves, green light from above, stones along the lower edge",),
+    "branches": ("Under a beaver dam: a dark wall of tangled branches and mud at one side, brownish-green water, weak light from above",),
+    "overhang": ("Quiet river under hanging tree branches: dark leaf shadows on the surface above, deep green shade, small light spots",),
+    "dirty": ("Murky grey-brown water with a dull film and foam on the surface above, weak yellowish light",),
+    "pillar": ("Large rough concrete bridge pillar standing on a stony river bottom at the right side of the frame, calm green water behind it",),
+    "nest": ("Clean round hollow in the sand among bare roots along the lower edge, covered with a layer of tiny pale eggs, clear quiet water above",),
+    "insect": ("Just under a calm river surface: one small dark insect floating on top in the upper part, thin rings around it, clear greenish water below",),
+    "bread": ("Just under a calm pond surface: one floating piece of white bread seen from below in the upper part, soft rings around it, green water below",),
+    "pinkbait": ("Dark lake bottom along the lower edge with one small bright pink bait ball lying on it, calm green water above",),
+    "boat": ("Old sunken wooden boat covered with green algae on a lake bottom in the background, dim green water in front of it",),
+}
+ABOVE = {"splash": ("Photograph taken at the level of a quiet lake at dawn: one big burst of white water and flying drops rises from the surface in the lower half of the frame, forest on the far shore, clear pale sky in the upper half. Nobody in the frame, no animals, no text. Realistic photo, fast shutter speed.",
+                    "Photograph of a wide calm river in evening light: a high splash of water with many bright drops in the lower half of the frame, rings around it, blurred green shore behind, empty sky above. Nobody in the frame, no animals, no text. Realistic photo, fast shutter speed.")}
+GROUND = {"gravel", "sand", "mud", "rocks", "weeds", "snag", "current", "rapids", "clear", "bubbles", "springs", "shade", "shallow", "clay", "peat", "autumn", "grey", "night", "whirl", "pillar", "nest", "pinkbait", "boat", "reeds"}   # у этих сцен внизу видно дно
+FISH_VIEW = {   # тема поста -> (макеты, сцены); макеты описаны в scene.py
+    "fishany": ("whole whole big rise", "open gravel weeds sand snag rocks"), "strike": ("rise whole", "burst weeds surface"), "school": ("school", "open current clear"), "sleep": ("bottom", "deep snag mud rocks"),
+    "fight": ("fight", "surface burst open"), "feed": ("feed", "mud sand gravel"), "migrate": ("whole school", "current gravel"), "electro": ("whole", "dark deep"), "jump": ("air", "splash"), "pillar": ("whole", "pillar"),
+    "guard": ("bottom", "nest"), "surfacefeed": ("rise", "insect"), "brightbait": ("whole", "pinkbait"), "breadrise": ("rise", "bread"),
+    "eye": ("head", "open deep clear weeds"), "nose": ("head head feed", "open gravel mud"), "mouth": ("head", "open weeds surface"), "gills": ("head", "open clear"), "whiskers": ("head", "mud gravel open"),
+    "scales": ("flank flank whole", "open gravel clear"), "lateral": ("flank whole", "open current"), "fins": ("big", "open gravel clear"), "bladder": ("whole", "open deep layers"), "ears": ("whole", "dark open"),
+    "ice": ("whole", "ice"), "ice_hole": ("rise whole", "icehole"), "holeview": ("whole rise", "icehole"), "ice_top": ("whole", "ice"), "spring_ice": ("whole", "frost"), "reeds_ice": ("whole", "frost"), "frost": ("whole", "frost"), "snow": ("whole", "frost ice"),
+    "weeds": ("whole", "weeds"), "current": ("whole", "current"), "mud": ("feed whole", "mud"), "rocks": ("whole", "rocks"), "night": ("whole", "night"), "moon": ("whole rise", "night"), "deep": ("whole", "deep"), "clear": ("whole", "clear"), "turbid": ("whole", "turbid"),
+    "rapids": ("whole", "rapids"), "sand": ("whole feed", "sand"), "plankton": ("whole rise", "plankton"), "shade": ("whole", "shade"), "rain": ("whole", "rain"), "storm": ("whole", "rain grey"), "snag": ("whole", "snag"), "bubbles": ("whole feed", "bubbles"),
+    "undercut": ("whole", "undercut"), "autumn": ("whole", "autumn"), "spring_water": ("whole", "springs"), "spring": ("whole", "spring"), "whirl": ("whole", "whirl"), "heat": ("whole", "warm"), "cloud": ("whole", "grey"), "shallow": ("whole", "shallow"),
+    "halocline": ("whole", "layers"), "thermo": ("whole", "layers"), "reeds": ("whole", "reeds"), "clay": ("whole", "clay"), "wind": ("whole", "waves"), "bloom": ("rise whole", "bloom"), "fog": ("whole", "mist"), "calm": ("rise whole", "surface mist"), "dew": ("whole", "mist"),
+    "peat": ("whole", "peat"), "beaver": ("whole", "branches"), "overhang": ("rise whole", "overhang"), "oxbow": ("whole", "lilies"), "rainbow_oil": ("whole", "dirty"), "sunkenboat": ("whole", "boat"), "dawn": ("whole", "mist surface"), "flood": ("whole", "turbid shallow"), "light": ("whole", "surface open"),
+    "sunfish": ("whole big", "weeds shallow"),
+}
+FISH_KIN = {"wild carp": ("common carp",), "blue bream": ("bream",), "trout": ("brown trout", "rainbow trout"), "brown trout": ("brown trout",), "sturgeon": ("sturgeon", "sterlet"), "sterlet": ("sterlet",)}   # чьи фото подходят, если у вида своих нет (підлящик — молодой лящ)
+ON_BOTTOM = {"wels catfish", "burbot", "eel", "ruffe", "gudgeon", "round goby", "weatherfish", "sturgeon", "sterlet", "common barbel"}   # эти рыбы держатся у самого дна
+FISH_WORDS = {"northern pike": "щука pike", "perch": "окунь perch", "common carp": "короп карп carp", "wild carp": "сазан", "zander": "судак zander", "bream": "лящ лещ bream", "roach": "плотва плітка roach", "crucian carp": "карась crucian", "asp": "жерех asp", "chub": "головень голавль chub",
+              "trout": "форель trout", "burbot": "минь налим burbot", "tench": "лин линь tench", "wels catfish": "сом catfish", "silver carp": "товстолоб товстолобик", "grass carp": "амур", "eel": "вугор", "salmon": "лосось"}
+USED_FISH = []      # какие снимки уже выходили, от старых к новым (хранится в state.json, ключ fish): берётся тот, который не выходил дольше всех
+TAKEN = []          # снимок, который попал на текущую картинку
+_FISH = {}
+
+def fish_list():
+    """Снимки по видам: {вид: [{f — файл на Commons, u — адрес, h — где голова, t — наклон, c — какую часть снимка брать, eye, a — доля рыбы на снимке, by — автор, lic — лицензия}, …]}."""
+    if "list" not in _FISH:
+        try: _FISH["list"] = json.loads(Path(env("FISH_FILE", str(HERE / FISH_FILE))).read_text(encoding="utf-8"))
+        except Exception as e: say("список фото рыб не прочитан:", e); _FISH["list"] = {}
+    return _FISH["list"]
+
+def fish_photos(en):
+    d = fish_list(); return [p for k in (en,) + (() if d.get(en) else FISH_KIN.get(en, ())) for p in d.get(k, [])]
+
+def photo_id(p): return zlib.crc32(p["f"].encode("utf-8"))
+
+def photo_queue(en):
+    """Снимки вида: сначала те, которые не выходили дольше всех."""
+    last = {n: i for i, n in enumerate(USED_FISH)}; ps = fish_photos(en); random.shuffle(ps)
+    return sorted(ps, key=lambda p: last.get(photo_id(p), -1))
+
+def fish_tools():
+    """(scene.py, модель вырезки). Чего не хватает — ставится и скачивается само; с собой в репозитории возить не нужно."""
+    if "tools" in _FISH: return _FISH["tools"]
+    try: import numpy, PIL, onnxruntime                                                                 # noqa: F401
+    except ImportError:
+        say("ставлю библиотеки для картинок:", *FISH_LIBS)
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input", "--break-system-packages", *FISH_LIBS], capture_output=True, text=True, timeout=200)
+        if r.returncode: raise ApiError(0, "библиотеки не установились: " + (r.stderr or r.stdout).strip()[-300:])
+        import importlib, site; importlib.invalidate_caches(); p = site.getusersitepackages(); sys.path.append(p) if p not in sys.path else None
+    import onnxruntime as ort
+    sys.path.insert(0, str(HERE)) if str(HERE) not in sys.path else None
+    import scene
+    f = Path(env("CUT_MODEL_FILE", os.path.join(tempfile.gettempdir(), "isnet-general-use.onnx"))); url, sha = CUT_MODEL; sha = env("CUT_MODEL_SHA", sha)
+    if not (f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() == sha):
+        _, raw, _ = http("GET", env("CUT_MODEL_URL", url), timeout=120, tries=3, budget=BUDGET_MAIN)
+        if hashlib.sha256(raw).hexdigest() != sha: raise ApiError(200, "модель вырезки скачалась с ошибкой")
+        f.write_bytes(raw)
+    o = ort.SessionOptions(); o.enable_cpu_mem_arena = False; o.enable_mem_pattern = False
+    _FISH["tools"] = (scene, ort.InferenceSession(str(f), o, providers=["CPUExecutionProvider"])); return _FISH["tools"]
+
+def fish_cut(p):
+    """Вырезка рыбы со снимка p. Проверяет, что рыба одна, целая и занимает на снимке столько же места, сколько при отборе."""
+    from PIL import Image, ImageOps
+    scene, model = fish_tools(); ua = {"User-Agent": f"{UA} (+https://github.com/{env('GITHUB_REPOSITORY', 'github')}; one fish photo per day for a Telegram fishing channel)"}; raw = None; errs = []
+    for url in (p["u"], f"https://commons.wikimedia.org/wiki/Special:FilePath/{urllib.parse.quote(p['f'])}?width=1920"):
+        url = url.replace("https://upload.wikimedia.org", env("REF_BASE2", "https://upload.wikimedia.org")).replace("https://commons.wikimedia.org", env("REF_BASE", "https://commons.wikimedia.org"))
+        try: _, raw, _ = http("GET", url, ua, timeout=40, tries=2, budget=BUDGET_MAIN); im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB"); break
+        except Exception as e: errs.append(str(e)[:120]); raw = None
+    if not raw: raise ApiError(0, "фото не скачалось: " + "; ".join(errs))
+    if p.get("c"): im = im.crop(tuple(round(v * im.size[i % 2]) for i, v in enumerate(p["c"])))          # на снимке не одна рыба — берём только нужную
+    cut, q = scene.cut_fish(im, model, p["h"], p.get("t", 0)); a = p.get("a", q["area"]); _FISH["last"] = q
+    if q["share"] < .97 or q["edge"] > .012 or abs(q["area"] - a) > .12 * a + .01 or cut.size[0] < 600: raise ApiError(200, f"вырезка не прошла проверку: {q}, было {a}")
+    return cut
+
+def fish_plan(text, key=None, fish=None):
+    """(вид рыбы, макет, сцена, описание сцены) для поста или вопроса; None — рыба на картинке не нужна. key и fish — для викторины (там они заданы явно)."""
+    if key is None:
+        ms = main_scene(text); sp, named = fish_for(text, ms[0] if ms else None); en = sp[0][1]
+        if not ms: return fish_look(text, "fishany", en) if named else None
+        key, kind = ms[0], ms[1]
+        if key == "sunfish": return fish_look(text, key, "pumpkinseed")
+        if kind == "thing" or key not in FISH_VIEW: return None
+        if kind == "env" and not (named and (key not in _ABOVE or find_terms(SPECIES, headline(text), 1)) and key not in _NO_FISH): return None
+    else: en = fish or fish_for(text, key)[0][0][1]
+    return fish_look(text, key, en)
+
+def fish_look(text, key, en):
+    """Макет и сцена для темы: зависят от текста, но недавние сцены не повторяются."""
+    lay, water = (x.split() for x in FISH_VIEW[key]); layout = lay[pick_of(text, len(lay), "m")]
+    vs = [(w, v) for w in water for v in ({**WATER, **ABOVE})[w]]; k = pick_of(text, len(vs), "s"); vs = vs[k:] + vs[:k]; w, v = min(vs, key=lambda x: last_seen(x[1][:80]))
+    return en, layout, w, v if w in ABOVE else SCENE_HEAD + v + "." + SCENE_TAIL
+
+LOOK_MODEL = "@cf/moondream/moondream3.1-9B-A2B"           # зрячая модель: проверяет, что сцена пустая (≈ 25 нейронов)
+def scene_guests(im):
+    """Есть ли в пустой сцене рыба, человек или животное. Модель не ответила — считаем, что нет: картинка важнее проверки."""
+    b = io.BytesIO(); im.resize((768, 576)).save(b, "JPEG", quality=88)
+    try: r = cf_run(LOOK_MODEL, {"task": "query", "question": "Is there any fish, animal or person in this picture? Answer with one word: yes or no.", "reasoning": False, "temperature": 0, "max_tokens": 8, "image": "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()}, tries=1, budget=BUDGET_MAIN)
+    except Exception as e: say("проверка сцены не ответила:", str(e)[:200]); return False
+    return str((r or {}).get("answer") or "").strip().lower().startswith("yes")
+
+def draw_scene(prompt):
+    """Пустая сцена 4:3: дешёвая модель; не ответила — следующая. Если в сцену попала рыба или человек, сцена рисуется заново (не больше трёх раз)."""
+    from PIL import Image
+    last = None; W, H = SCENE_SIZE
+    for m in SCENE_CHAIN:
+        if m in FAILED: continue
+        for _ in range(3 if m == SCENE_CHAIN[0] else 1):
+            try: im = Image.open(io.BytesIO(paint(m, prompt, None, BUDGET_ALL, SCENE_SIZE))).convert("RGB")
+            except Exception as e:
+                last = e
+                if getattr(e, "status", 0) != 400: FAILED.add(m)
+                break
+            w, h = im.size; k = max(W / w, H / h)
+            if (w, h) != (W, H): im = im.resize((max(W, round(w * k)), max(H, round(h * k))), Image.LANCZOS); x, y = (im.size[0] - W) // 2, (im.size[1] - H) // 2; im = im.crop((x, y, x + W, y + H))
+            if not scene_guests(im): return im
+            last = ApiError(200, "в пустую сцену попадало что-то живое"); say("в пустой сцене что-то живое, рисую заново")
+        if "daily free allocation" in str(last) or "живое" in str(last): break
+    raise last or ApiError(0, "ни одна модель не нарисовала сцену")
+
+def fish_picture(plan):
+    """(картинка, описание для журнала). Рыба с фото в новой сцене; снимок, который не скачался или не прошёл проверку, заменяется следующим.
+    Если модели не нарисовали сцену (кончился лимит, сбой), фоном становится простая вода из scene.py: картинка у поста о рыбе есть всегда."""
+    en, layout, water, prompt = plan; queue = photo_queue(en); cuts = []; used = []; errs = []
+    if not queue: raise ApiError(0, f"нет фото рыбы: {en}")
+    scene, _ = fish_tools(); need = min(3, len(queue)) if layout == "school" else 1
+    for p in queue[:need + 3]:
+        try: cuts.append(fish_cut(p)); used.append(p)
+        except Exception as e: errs.append(f"{p['f'][:50]}: {str(e)[:160]}")
+        if len(cuts) == need: break
+    if errs: IMG_NOTES.append(FISH_NOTES[0] + ": " + "; ".join(errs))
+    if not cuts: raise ApiError(0, "ни один снимок рыбы не подошёл")
+    import numpy as np
+    rng = np.random.default_rng(); low = en in ON_BOTTOM and water in GROUND
+    try: bg = draw_scene(prompt)
+    except Exception as e:
+        say("сцену модель не нарисовала, беру простую воду:", why(e)); bg = scene.water(SCENE_SIZE, rng); prompt = "простая вода без модели"; low = False; layout = {"feed": "whole", "bottom": "whole", "air": "rise"}.get(layout, layout)
+    img = scene.jpeg(scene.build(bg, cuts, layout, rng, tuple((used[0].get("eye") or (.93, .42))[:2]), bottom=low))
+    TAKEN[:] = used; return img, f"рыба с фото: {en}, {used[0]['f']}; макет {layout}; сцена: {prompt}"
+
+FISH_NOTES = ("не подошли снимки рыбы", "рыба с фото")
+def note_fish(st):
+    """Запоминает снимки с этой картинки, чтобы они вернулись нескоро."""
+    if TAKEN: st["fish"] = (st.get("fish", []) + [photo_id(p) for p in TAKEN])[-600:]
+
+def fish_credit(link=True):
+    """Строка с автором снимка, если лицензия этого требует: (текст, HTML). В викторине без ссылки: в адресе снимка есть название рыбы."""
+    rows = [p for p in TAKEN if p.get("lic") and not re.match(r"public domain|cc0|pd", p["lic"], re.I)]
+    if not rows: return "", ""
+    names = list(dict.fromkeys((p["by"], p["lic"], p["f"]) for p in rows)); t = "\n📷 " + ("Фото риби: " if link else "Фото: ") + "; ".join(f"{b}, {l}" for b, l, _ in names) + " (змінено)"
+    h = "\n📷 " + ("Фото риби: " if link else "Фото: ") + "; ".join((f'<a href="https://commons.wikimedia.org/wiki/File:{urllib.parse.quote(f.replace(" ", "_"))}">' if link else "") + html.escape(b, quote=False) + ("</a>" if link else "") + ", " + html.escape(l, quote=False) for b, l, f in names) + " (змінено)"
+    return t, h
+
+def make_visual(text, rubric):
+    """(фото|None, использованное описание, его источник, список проблем)"""
+    problems = []; FAILED.clear(); TAKEN.clear(); plan = fish_plan(text)
+    if plan and fish_photos(plan[0]):
+        try: img, p = fish_picture(plan); return img, p, "fish", problems + take_notes()
+        except Exception as e: problems.append(f"рыба с фото: {e}")
+    if plan: p, src = plan[3], "water"                                 # рыбу взять неоткуда — только вода, выдуманной рыбы не будет
     else:
-        raw, info = llm_prompt(text)
+        ms = main_scene(text); raw, info = llm_prompt(text)
         if raw: src = "llm:" + info
-        else:
-            problems.append("промпт-модель: " + info); src = "template" if ms or find_terms(SPECIES, text, 1) else "rubric"
+        else: problems.append("промпт-модель: " + info); src = "template" if ms else "rubric"
         p = compose(text, raw or "", rubric)
     if "photo" not in p.lower(): p = p.rstrip(". ") + ", " + STYLE
     p = p[:1900]
-    try: img = gen(p); return img, p, src, problems + take_notes()
+    try: img = gen_image(p); return img, p, src, problems + take_notes()
     except Exception as e: problems.append(f"фото-модель: {e}")
     if src.startswith("llm:"):
         p2 = compose(text, "", rubric)
-        try: img = gen(p2); return img, p2, "template(after-fail)", problems + take_notes()
-        except Exception as e: problems.append(f"фото-модель (запасной промпт): {e}")
+        try: img = gen_image(p2); return img, p2, "template(after-fail)", problems + take_notes()
+        except Exception as e: problems.append(f"фото-модель (запасное описание): {e}")
     return None, p, src, problems + take_notes()
 
 # ───────────────────────── план и состояние ─────────────────────────
@@ -1704,11 +1683,11 @@ def post_quiz(a, plan, st, slot, now, q):
         if not a.force and now.hour < QUIZ_WAIT_HOUR:
             say("Картинки для викторины нет, а без неё она не выходит. Попробую при следующем запуске."); return 0
         alert(f"⚠️ Викторина №{q['id']} отложена на следующее воскресенье: картинка не получилась. Сегодня выходит обычный пост.\n" + "\n".join(problems)[:3000]); return None
-    new = json.loads(json.dumps(st)); new.setdefault("quiz_used", []).append(q["id"]); new.setdefault("posted_slots", []).append(slot)
-    new.setdefault("log", []).append({"quiz": q["id"], "n": q["post"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "photo": True, "prompt_src": "quiz", "prompt": prompt})
+    new = json.loads(json.dumps(st)); new.setdefault("quiz_used", []).append(q["id"]); new.setdefault("posted_slots", []).append(slot); note_fish(new)
+    new.setdefault("log", []).append({"quiz": q["id"], "n": q["post"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "photo": True, "prompt_src": "quiz-fish" if TAKEN else "quiz", "prompt": prompt})
     notes = []
     def send():
-        try: done, more = send_quiz(chat, q, img, quiz_tags(q, plan))
+        try: done, more = send_quiz(chat, q, img, quiz_tags(q, plan) + fish_credit(False)[0])
         except Unsure as e: done, more = True, [UNSURE_NOTE.format(e)]
         notes.extend(more); return done
     ok = publish(a.state, new, send)
@@ -1729,7 +1708,7 @@ def cmd_post(a):
 
 def do_post(a):
     full = load_plan(a.plan); plan = [r for r in full if not is_holiday(r)]; st = load_state(a.state); now = kyiv_now(); TOLD.update(st.get("dead_told", []))
-    RECENT[:] = [e["prompt"] for e in st.get("log", [])[-RECENT_POSTS:] if e.get("prompt")]
+    RECENT[:] = [e["prompt"] for e in st.get("log", [])[-RECENT_POSTS:] if e.get("prompt")]; USED_FISH[:] = st.get("fish", [])
     slot, status = slot_for(now, posted_dates(st), a.force); day = dt.date.fromisoformat(slot[:10])
     row, moved = pick_post(plan, st, day); holiday = holiday_for(full, day)
     if holiday: row, moved = holiday, {}                               # очередь обычных постов не сдвигается
@@ -1755,23 +1734,23 @@ def do_post(a):
     chat = env("CHANNEL_ID")
     if not chat: raise ApiError(0, "не задан CHANNEL_ID")
     img, prompt, src, problems = make_visual(row["text"], row["rubric"])
-    say(f"промпт ({src}): {prompt}")
+    say(f"картинка ({src}): {prompt}"); say("потрачено нейронов:", ", ".join(f"{model_name(m)} {n}" for m, n in SPENT) or "0")
     for p in problems: say("  проблема:", p)
     tags = post_tags(row["text"], row["rubric"]); say("хештеги:", tags)
     ask = weekly_question(row["rubric"], tags, st, day)
     if ask and not has_comments(chat): say("комментарии к каналу не подключены, вопрос подписчикам не добавляю"); ask = ""
     if ask: st["asked"] = (st.get("asked", []) + [ask_id(ask)])[-300:]; say("вопрос подписчикам:", ask)
-    tail = (f"\n\n💬 {ask} {ASK_TAILS[pick_of(ask, len(ASK_TAILS))]}" if ask else "") + "\n\n" + tags
-    st.update(moved); st.setdefault("posted_slots", []).append(slot)
+    tail = (f"\n\n💬 {ask} {ASK_TAILS[pick_of(ask, len(ASK_TAILS))]}" if ask else "") + "\n\n" + tags; credit, credit_html = fish_credit()
+    st.update(moved); st.setdefault("posted_slots", []).append(slot); note_fish(st)
     st.setdefault("log", []).append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                       "photo": bool(img), "prompt_src": src, "prompt": prompt})
     with_photo = [False]
     def send():
-        try: with_photo[0] = send_post(chat, row["text"] + tail, img, bold_title(row["text"], row["rubric"]) + html.escape(tail, quote=False))
+        try: with_photo[0] = send_post(chat, row["text"] + tail + credit, img, bold_title(row["text"], row["rubric"]) + html.escape(tail, quote=False) + credit_html)
         except Unsure as e: with_photo[0] = bool(img); problems.append(UNSURE_NOTE.format(e))
         return True
     publish(a.state, st, send); with_photo = with_photo[0]              # не вышло — исключение, отметка снимается
-    quiet = [p for p in problems if p.startswith(REF_NOTE)]             # об образце пишу владельцу не чаще раза в неделю: посты выходят и без него
+    quiet = [p for p in problems if p.startswith(FISH_NOTES)]           # о сбое со снимком рыбы пишу владельцу не чаще раза в неделю: посты выходят и так
     if quiet and st.get("ref_told") and (day - dt.date.fromisoformat(st["ref_told"])).days < 7: problems = [p for p in problems if p not in quiet]
     elif quiet: st["ref_told"] = str(day)
     st["log"][-1]["photo"] = with_photo; tell_dead(st); save_state(a.state, st)
@@ -1780,76 +1759,40 @@ def do_post(a):
         alert(f"⚠️ Пост №{row['n']} вышел {'без фото' if not with_photo else 'с фото, но были сбои'}.\n" + "\n".join(problems)[:3000])
     return 0
 
-TEST_POST = 12   # лящ: на этом посте модели рисовали не ту рыбу
 def test_post_for(plan, word):
-    """Номер поста для проверки рыбы: первый пост о ней, где она видна целиком."""
-    keys = [k for k, words in REF_WORDS.items() if word.strip().lower() in words]
-    if not keys: raise ApiError(0, f"не знаю рыбу «{word}». Можно: " + ", ".join(sorted({w[0] for w in REF_WORDS.values()})))
-    if "freshwater bronze bream" in keys: return TEST_POST
+    """Пост для проверки рыбы: первый пост о ней, где она видна целиком."""
+    w = word.strip().lower(); en = next((e for e, words in FISH_WORDS.items() if w in words.split()), None) or next((e for u, e, _ in SPECIES if u == w), None)
+    if not en: raise ApiError(0, f"не знаю рыбу «{word}». Можно: " + ", ".join(sorted(v.split()[0] for v in FISH_WORDS.values())))
     for r in plan:
-        if r["scene"] in ("fishany", "fins", "strike", "sleep", "bladder") and main_fish(compose(r["text"], "", r["rubric"])) in keys: return r["n"]
+        p = fish_plan(r["text"])
+        if p and p[0] == en and p[1] in ("whole", "big", "rise", "bottom"): return r
     raise ApiError(0, f"в плане нет поста, где «{word}» видно целиком")
-def test_picture(admin, plan, n):
-    """Картинка к одному посту в личку: сначала образец (если он есть для этой рыбы), потом то, что нарисовала модель."""
-    row = next((r for r in plan if int(r["n"]) == n), None); m = image_model()
-    if not row: raise ApiError(0, f"в плане нет поста №{n}")
-    shown = main_fish(compose(row["text"], "", row["rubric"])); fish = shown if shown in REFS and shown not in refs_off() else None; errs = []
-    if fish:
-        try: ref = ref_photo(fish)
-        except Exception as e:                                       # без образца проверять нечего: лимит не тратим
-            tg("sendMessage", {"chat_id": admin, "text": f"❌ Тест остановлен, лимит не потрачен. {str(e)[:900]}"}); return 1
-        tg("sendPhoto", {"chat_id": admin, "caption": "🧪 1. Образец: настоящее фото, его видит только модель, в канал оно не попадает"}, {"photo": ("ref.jpg", ref, "image/jpeg")}, tries=3)
-    def once(p):
-        try: return draw(m, p)
-        except Exception as e: errs.append(why(e)); return b""
-    img, prompt, src, problems = make_visual(row["text"], row["rubric"], once)
-    kind = "2. Новая картинка по образцу" if fish else "Картинка без образца (выключен в REFS_OFF)" if shown in REFS else "Картинка (образца для этой рыбы нет)"
-    cap = f"🧪 {kind} · пост №{n} · {model_name(m)}"
-    if img: tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", img, "image/jpeg")}, tries=3)
-    else: tg("sendMessage", {"chat_id": admin, "text": f"{cap}\n❌ картинки нет: {errs[0] if errs else 'неизвестная причина'}"[:4000]})
-    tg("sendMessage", {"chat_id": admin, "text": (f"промпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else ""))[:4000]})
-    tg("sendMessage", {"chat_id": admin, "text": "🧪 Тест окончен, в канал ничего не ушло. Сегодня больше не запускайте: бесплатного лимита может не хватить на картинку к посту."})
-    say(f"тест поста №{n}: " + ("картинка есть" if img else "картинки нет")); return 0 if img else 1
+def test_send(admin, row, img, prompt, src, problems):
+    """Пробный пост в личку: картинка с текстом, как в канале, и отдельно — как она сделана."""
+    credit, credit_html = fish_credit() if src == "fish" else ("", ""); tags = post_tags(row["text"], row["rubric"]); head = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n"
+    text = head + row["text"] + "\n\n" + tags
+    if img: send_post(admin, text + credit, img, html.escape(head, quote=False) + bold_title(row["text"], row["rubric"]) + "\n\n" + html.escape(tags, quote=False) + credit_html)
+    else: tg("sendMessage", {"chat_id": admin, "text": text[:3800] + "\n\n❌ картинка не получилась"})
+    tg("sendMessage", {"chat_id": admin, "text": (f"Как сделана картинка ({src}):\n{prompt}" + ("\n\nсбои:\n" + "\n".join(problems) if problems else ""))[:4000]})
+def spent_text(): n = sum(float(x) for _, x in SPENT if re.fullmatch(r"[\d.]+", x)); return f"Потрачено {round(n)} из 10 000 бесплатных нейронов Cloudflare за сутки." if SPENT else "Лимит Cloudflare не потрачен."
 
 def cmd_test(a):
-    full = load_plan(a.plan); plan = [r for r in full if not is_holiday(r)]; st = load_state(a.state); admin = env("ADMIN_CHAT_ID")
+    full = load_plan(a.plan); plan = [r for r in full if not is_holiday(r)]; st = load_state(a.state); admin = env("ADMIN_CHAT_ID"); USED_FISH[:] = st.get("fish", [])
     if not admin: raise ApiError(0, "не задан ADMIN_CHAT_ID (ваш личный чат)")
-    if a.fish: return test_picture(admin, full, test_post_for(plan, a.fish))
-    if a.n or (a.count == 5 and image_model() == DEFAULT_IMAGE_MODEL): return test_picture(admin, full, a.n or TEST_POST)   # кнопка «Тест» без изменений (5) = картинка к посту TEST_POST
-    cost = image_cost(image_model()); count = a.count
-    if cost: count = max(1, min(a.count, 6000 // cost))           # тест тратит не больше ~6 000 из 10 000 бесплатных нейронов в сутки
-    if count < a.count:
-        tg("sendMessage", {"chat_id": admin, "text": f"ℹ️ Одна картинка ≈ {cost} нейронов, а бесплатный лимит Cloudflare — 10 000 в сутки. Присылаю пробных постов: {count} вместо {a.count}, чтобы не выбить лимит."})
-    done = set(st.get("quiz_used", [])); quiz = [q for q in load_quiz(a.quiz) if q["id"] not in done]
-    if quiz and count > 1: count -= 1                               # одна из картинок — для викторины
-    window = plan[st["next_index"]: st["next_index"] + 400]
-    n_fish = count if count <= 2 else 3
-    picked, species = [], set()
-    for row in window:                       # сначала посты про рыб (про разные виды): рыбу нейросети рисовать труднее всего
-        if len(picked) >= n_fish: break
-        sp = find_terms(SPECIES, row["text"], 1)
-        if sp and sp[0][1] not in species: species.add(sp[0][1]); picked.append(row)
-    seen = {r["rubric"] for r in picked}
-    for row in window[:60]:                  # остальные — из разных рубрик, чтобы увидеть разброс
-        if len(picked) >= count: break
-        if row["rubric"] not in seen: seen.add(row["rubric"]); picked.append(row)
-    picked.sort(key=lambda r: int(r["n"]))
-    ok = 0
-    for row in picked:
-        restart_clock(); img, prompt, src, problems = make_visual(row["text"], row["rubric"])
-        if img: ok += 1
-        cap = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n{row['text']}\n\n{post_tags(row['text'], row['rubric'])}"
-        if img and len(cap) <= 1024: tg("sendPhoto", {"chat_id": admin, "caption": cap}, {"photo": ("t.jpg", img, "image/jpeg")}, tries=3)
-        else: tg("sendMessage", {"chat_id": admin, "text": cap[:4000] + ("" if img else "\n\n❌ фото не получилось")})
-        info = f"промпт ({src}):\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else "")
-        tg("sendMessage", {"chat_id": admin, "text": info[:4000]})
-    if quiz:                                                        # ближайшая воскресная викторина — посмотреть, как она выглядит
-        restart_clock(); q = quiz[0]; img, prompt, problems = quiz_image(q)
-        if img: sent, notes = send_quiz(admin, q, img, quiz_tags(q, plan)); problems += notes
-        else: sent = False
-        tg("sendMessage", {"chat_id": admin, "text": (f"{'🧪 ТЕСТ · викторина' if sent else '❌ Викторина не отправилась:'} №{q['id']}\nпромпт:\n{prompt}" + ("\n\nпроблемы:\n" + "\n".join(problems) if problems else ""))[:4000]})
-    tg("sendMessage", {"chat_id": admin, "text": f"🧪 Тест окончен: фото получилось {ok} из {len(picked)}. Состояние плана не менялось."})
-    say(f"тест: фото {ok}/{len(picked)}"); return 0 if ok else 1
+    if a.n: rows = [r for r in full if int(r["n"]) == a.n]
+    elif a.fish: rows = [test_post_for(plan, a.fish)]
+    else:                                                               # разные рыбы и одна картинка не о рыбе
+        rows = []; seen = set()
+        for r in plan[st["next_index"]: st["next_index"] + 400]:
+            p = fish_plan(r["text"]); k = p[0] if p and fish_photos(p[0]) else None
+            if k not in seen: seen.add(k); rows.append(r)
+            if len(rows) >= max(1, a.count): break
+    if not rows: raise ApiError(0, f"в плане нет поста №{a.n}")
+    good = 0
+    for row in rows:
+        restart_clock(); img, prompt, src, problems = make_visual(row["text"], row["rubric"]); good += bool(img); test_send(admin, row, img, prompt, src, problems)
+    tg("sendMessage", {"chat_id": admin, "text": f"🧪 Тест окончен: картинок {good} из {len(rows)}. В канал ничего не ушло. {spent_text()}"})
+    say(f"тест: картинок {good} из {len(rows)}; {spent_text()}"); return 0 if good else 1
 
 def cmd_check(a):
     bad = 0
@@ -1871,13 +1814,13 @@ def cmd_check(a):
         try: tg("sendMessage", {"chat_id": env("ADMIN_CHAT_ID"), "text": "✅ Проверка связи: бот может писать вам в личку."}); line(True, "бот пишет в ваш личный чат (проверьте Telegram)")
         except Exception as e: line(False, f"личный чат (нажмите Start у бота): {e}")
     if env("CF_ACCOUNT_ID") and env("CF_API_TOKEN"):
-        p, info = llm_prompt("Сом годинами стоїть у засідці біля колоди в глибокій ямі.")
+        p, info = llm_prompt("Плетений шнур не тягнеться, тому дотик риби одразу видно на вершинці.")
         line(bool(p), "Cloudflare: модель-«сценарист» " + (f"работает ({info})" if p else f"не ответила: {info}"))
     if me and env("CHANNEL_ID"):
         say("✅ комментарии к каналу подключены: по средам бот добавляет к посту вопрос" if has_comments(env("CHANNEL_ID")) else "ℹ️ группа с комментариями к каналу не подключена: вопросов подписчикам не будет")
-    off = refs_off()
-    try: ok = bool(ref_photo("northern pike")); say(f"✅ образцы рыб скачиваются; включены для видов: {len(set(REFS) - off)} из {len(REFS)}")
-    except Exception as e: say("ℹ️ образец рыбы сейчас не скачался, картинки будут рисоваться без него:", e)
+    ps = fish_list(); say(f"ℹ️ снимков рыб: {sum(map(len, ps.values()))}, видов: {len(ps)}")
+    try: cut = fish_cut(photo_queue(next(iter(ps)))[0]); line(True, f"рыба вырезается с фото: {cut.size[0]}×{cut.size[1]}")
+    except Exception as e: line(False, f"рыба с фото не вырезается: {str(e)[:400]}")
     n = len(load_quiz(a.quiz)); say(f"✅ викторины по воскресеньям: вопросов {n}" if n else "ℹ️ викторин нет: файл quiz_uk.csv не найден, по воскресеньям выходят обычные посты")
     say("\nИтог: " + ("всё в порядке 🎉" if not bad else f"проблем: {bad} — см. строки с ❌")); return 1 if bad else 0
 
@@ -1898,7 +1841,7 @@ def main():
     ap.add_argument("--plan", default=str(HERE / "plan_uk.csv")); ap.add_argument("--state", default=str(HERE / "state.json")); ap.add_argument("--quiz", default=str(HERE / QUIZ_FILE))
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("post"); p.add_argument("--force", action="store_true"); p.add_argument("--dry-run", action="store_true")
-    t = sub.add_parser("test"); t.add_argument("--count", type=int, default=5); t.add_argument("--n", type=int, default=0); t.add_argument("--fish", default="")
+    t = sub.add_parser("test"); t.add_argument("--count", type=int, default=3); t.add_argument("--n", type=int, default=0); t.add_argument("--fish", default="")
     sub.add_parser("check"); sub.add_parser("whoami")
     a = ap.parse_args()
     try: return {"post": cmd_post, "test": cmd_test, "check": cmd_check, "whoami": cmd_whoami}[a.cmd](a)
