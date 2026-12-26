@@ -50,9 +50,11 @@ def _box(a, r):
 
 # ───────────── вырезка рыбы с фото ─────────────
 def mask_of(im, session):
-    """Маска главного предмета (модель isnet-general-use, 1024×1024)."""
-    a = np.asarray(im.resize((1024, 1024), Image.LANCZOS), np.float32); a = a / max(float(a.max()), 1e-6) - .5
+    """Маска главного предмета (модель isnet-general-use, 1024×1024; для трудных снимков — BiRefNet: у сеанса стоит пометка kind)."""
+    a = np.asarray(im.resize((1024, 1024), Image.LANCZOS), np.float32); a = a / max(float(a.max()), 1e-6); hard = getattr(session, "kind", "") == "birefnet"
+    a = (a - np.float32((.485, .456, .406))) / np.float32((.229, .224, .225)) if hard else a - .5
     y = session.run(None, {session.get_inputs()[0].name: a.transpose(2, 0, 1)[None].astype(np.float32)})[0][0, 0]
+    if hard: y = 1 / (1 + np.exp(-y))
     y = (y - y.min()) / (y.max() - y.min() + 1e-6)
     return np.asarray(Image.fromarray((y * 255).astype(np.uint8)).resize(im.size, Image.BICUBIC), np.float32) / 255
 

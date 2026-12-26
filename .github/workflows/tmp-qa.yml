@@ -1,18 +1,18 @@
-name: Временно — отбор фото
+name: Временно — трудные снимки
 on:
   push:
-    branches: [tmp-qa]
+    branches: [tmp-deep]
 permissions:
   contents: read
   actions: read
 jobs:
-  qa:
+  deep:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        key: [wels_catfish, zander, northern_pike, perch, bream, roach, common_carp, chub, asp, eel, burbot, sterlet, sturgeon, grayling, ruffe, gudgeon, barbel, sabrefish, minnow, brown_trout, salmon, tench, round_goby, vimba, white_bream, grass_carp, silver_carp, weatherfish, bleak, crucian, silver_crucian]
+        key: [wels_catfish, bream, zander, burbot, eel, brown_trout, chub, weatherfish, round_goby, barbel, grayling]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -20,49 +20,11 @@ jobs:
       - uses: actions/download-artifact@v5
         with: { name: top, path: top, run-id: 51985454965, github-token: '${{ github.token }}' }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy scipy onnxruntime
-      - run: python3 qa3.py ${{ matrix.key }}
-      - run: python3 qa2.py ${{ matrix.key }}
+      - run: python3 qa4.py ${{ matrix.key }}
+      - run: python3 qa2h.py ${{ matrix.key }}; sha256sum /tmp/*.onnx; ls -la /tmp/*.onnx
       - uses: actions/upload-artifact@v4
-        with: { name: 'cuts3-${{ matrix.key }}', path: cuts, retention-days: 5, if-no-files-found: ignore }
+        with: { name: 'cuts4-${{ matrix.key }}', path: cuts, retention-days: 5, if-no-files-found: ignore }
       - name: Описание вырезок словами
         continue-on-error: true
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 vlm2.py ${{ matrix.key }} cuts:3
-  look:
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        key: [northern_pike, common_carp, perch, zander, bream, wels_catfish, roach, crucian, silver_crucian, rainbow_trout, brown_trout, salmon, grass_carp, silver_carp, bighead, tench, asp, chub, ide, rudd, sterlet, sturgeon, burbot, eel, grayling, gudgeon, ruffe, barbel, sabrefish, bleak, minnow, pumpkinseed, bitterling, vimba, white_bream, weatherfish, round_goby]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v5
-        continue-on-error: true
-        with: { name: 'cuts-${{ matrix.key }}', path: c1, run-id: 51989722223, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v5
-        continue-on-error: true
-        with: { name: 'cuts2-${{ matrix.key }}', path: c2, run-id: 51992493749, github-token: '${{ github.token }}' }
-      - run: pip install -q pillow
-      - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 vlm2.py ${{ matrix.key }} c1:1 c2:2
-  orient:
-    needs: qa
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v5
-        with: { pattern: 'cuts-*', path: all, run-id: 51989722223, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v5
-        with: { pattern: 'cuts2-*', path: all, run-id: 51992493749, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v5
-        continue-on-error: true
-        with: { pattern: 'cuts3-*', path: all }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q pillow numpy scikit-learn
-      - run: python3 orient.py
+        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '40' }
+        run: python3 vlm2.py ${{ matrix.key }} cuts:4
