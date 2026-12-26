@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        key: [tench, silver_carp]
+        key: [wels_catfish, northern_pike, perch, common_carp, zander, bream, roach, silver_crucian, crucian, rainbow_trout, brown_trout, salmon, grayling, burbot, tench, asp, chub, ruffe, eel, sturgeon, sterlet, bleak, silver_carp, bighead, grass_carp, white_bream, round_goby, sabrefish, ide, barbel, gudgeon, volga_pikeperch, weatherfish, rudd, blue_bream, bitterling, vimba, minnow, pumpkinseed]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -23,3 +23,9 @@ jobs:
       - run: python3 qa1.py ${{ matrix.key }}
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy
       - run: python3 qa2.py ${{ matrix.key }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'cuts-${{ matrix.key }}', path: cuts, retention-days: 5 }
+      - name: Описание вырезок словами
+        continue-on-error: true
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: python3 vlm.py cuts ${{ matrix.key }}

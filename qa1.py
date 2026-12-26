@@ -59,7 +59,7 @@ for i, r in enumerate(rows):
     except Exception: no("не открылось"); continue
     try:
         A = seg("isnet", im); U = seg("u2net", im); a, u = A > 128, U > 128; ar = float(a.mean()); q = iou(a, u)
-        if ar < .03 or ar > .8: no("площадь"); continue
+        if ar < .02 or ar > .8: no("площадь"); continue
         if q < .94: no("модели разошлись"); continue
         big, m = largest(a); edge = float((m[0].sum() + m[-1].sum() + m[:, 0].sum() + m[:, -1].sum()) / (2 * sum(m.shape)))
         if big < .985: no("несколько кусков"); continue
@@ -69,7 +69,7 @@ for i, r in enumerate(rows):
         if s["L"] < 520: no("мелкая"); continue
         B = seg("biref", im); bb = B > 128; q2 = iou(a, bb); soft = float(((A > 40) & (A < 215)).sum() / max(1, m.sum()))
         if q2 < .95: no("третья модель разошлась"); continue
-        px = np.asarray(im)[m]; lum = px @ np.array([.2126, .7152, .0722]); Image.fromarray(A).save(f + ".png")
+        px = np.asarray(im)[m]; lum = px @ np.array([.2126, .7152, .0722]); ys, xs = np.nonzero(m); th = math.radians(s['ang']); dd = -(xs - xs.mean()) * math.sin(th) + (ys - ys.mean()) * math.cos(th); s['cs'] = round(float(lum[dd > 0].mean() - lum[dd < 0].mean())); Image.fromarray(A).save(f + ".png")
         out.append(dict(i=i, title=r["title"], w=r["w"], h=r["h"], tw=im.size[0], th=im.size[1], q=round(q, 3), q2=round(q2, 3), area=round(ar, 3), big=round(big, 4), soft=round(soft, 3), lum=round(float(lum.mean())), blown=round(float((px.min(1) > 250).mean()), 3), dark=round(float((lum < 12).mean()), 3), sat=round(float((px.max(1) - px.min(1)).mean())), score=r["score"], **s))
     except Exception as e: no("ошибка " + type(e).__name__)
 json.dump(dict(rows=out, meta={o["i"]: {k: rows[o["i"]][k] for k in ("title", "lic", "licurl", "artist", "credit", "attr", "desc", "page", "url", "thumb", "user", "p", "date")} for o in out}), open("w/qa1.json", "w"), ensure_ascii=False)
