@@ -13,10 +13,8 @@ jobs:
       matrix:
         include:
           - { key: zander, na: 2, nt: 2 }
-          - { key: weatherfish, na: 2, nt: 1 }
-          - { key: volga_pikeperch, na: 1, nt: 1 }
-          - { key: vimba, na: 1, nt: 1 }
-          - { key: eel, na: 1, nt: 1 }
+          - { key: asp, na: 1, nt: 1 }
+          - { key: salmon, na: 1, nt: 1 }
     steps:
       - uses: actions/checkout@v5
       - name: Рисуем (в Telegram ничего не уходит)

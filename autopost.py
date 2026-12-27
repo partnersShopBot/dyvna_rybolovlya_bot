@@ -1501,6 +1501,9 @@ ART_SIZE = (1024, 768)
 ART_LEAD = ("Turn the painted fish in the attached picture into a real photograph of the same live {name}, seen from the side in the water. Keep exactly the same body outline, proportions, head, mouth, eye and colours, "
             "and the same number, shape, size and position of all fins{marks}. Real wet living fish, fine natural skin detail, soft daylight from above. No paper, no ink lines, no brush strokes, no text. "
             "Only this one whole fish in plain empty hazy green water.")
+TWIN_LEAD = ("Make a new photograph of another live {name} of the same species as the fish in the attached photo, the whole fish seen from the side. Keep all features of the species exactly as in the photo: body outline and proportions, "
+             "head and mouth shape, eye, scales, colours and pattern, and the number, shape, size and position of all fins{marks}. It is a different fish: a slightly different pose with a gentle bend of the tail and slightly different markings. "
+             "Fine natural detail, soft daylight from above. Only this one whole fish in plain empty hazy green water. No people, no text.")
 def mask_like(a, b):
     """Насколько совпадают силуэты двух вырезок (0–1): обе растянуты на одну рамку."""
     from PIL import Image; import numpy as np
@@ -1511,7 +1514,7 @@ def revive(cut, art):
     from PIL import Image
     scene, model = fish_tools(); w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
     bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
-    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
+    twin = art.get("twin"); prompt = (TWIN_LEAD if twin else ART_LEAD).format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
     for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
@@ -1522,7 +1525,7 @@ def revive(cut, art):
                 if getattr(e, "status", 0) not in (0, 200, 400): FAILED.add(m)
                 continue
             say(f"рыба по образцу: силуэт совпал на {like:.2f}, {q}")
-            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < .8: continue
+            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < (.7 if twin else .8): continue
             if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = best or new; continue
             return new
     return best or cut
