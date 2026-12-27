@@ -1496,7 +1496,7 @@ def fish_cut(p):
 
 # Свободного фото вида нет — рыбу рисует модель, но не по словам, а по точному цветному рисунку этого вида из старых определителей (общественное достояние).
 # Форма нарисованной рыбы сверяется с образцом: тело, плавники и усы должны остаться на своих местах. Не вышло за три попытки — на картинке сам рисунок.
-ART_CHAIN = (("@cf/black-forest-labs/flux-2-klein-4b", 3),)
+ART_CHAIN = (("@cf/black-forest-labs/flux-2-klein-4b", 2),)
 ART_SIZE = (1024, 768)
 ART_LEAD = ("Turn the painted fish in the attached picture into a real photograph of the same live {name}, seen from the side in the water. Keep exactly the same body outline, proportions, head, mouth, eye and colours, "
             "and the same number, shape, size and position of all fins{marks}. Real wet living fish, fine natural skin detail, soft daylight from above. No paper, no ink lines, no brush strokes, no text. "

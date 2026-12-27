@@ -1,58 +1,181 @@
 {
-"sabrefish": [
+"zander": [
 {
-"f": "Pelecus cultratus1.jpg",
-"u": "https://upload.wikimedia.org/wikipedia/commons/d/d4/Pelecus_cultratus1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"f": "Gös, Iduns kokbok.jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/4/4f/G%C3%B6s%2C_Iduns_kokbok.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
 "h": "R",
-"t": -1.8,
+"t": 0.0,
 "eye": [
-0.934,
-0.317,
-0.042
+0.916,
+0.462,
+0.038
 ],
-"by": "Krüger",
+"by": "Iduns kokbok",
 "lic": "Public domain",
-"art": {
-"name": "sabrefish (Pelecus cultratus)",
-"look": "a long slim flat silver body with a straight back and a curved belly, an upturned mouth, long pointed pectoral fins and pale fins"
-}
-}
+"c": [
+0.0,
+0.0,
+1.0,
+1.0
 ],
-"ide": [
+"a": 0.452,
+"m": "b",
+"art": {
+"name": "zander (Sander lucioperca)",
+"marks": "the two separate back fins, the long pointed head with a large mouth and the faint dark vertical bars on the sides"
+}
+},
 {
-"f": "Leuciscus idus.jpg",
-"u": "https://upload.wikimedia.org/wikipedia/commons/4/45/Leuciscus_idus.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"f": "Ichtyologie, ou, Histoire naturelle, générale et particulière des poissons (Pl. LI) BHL47760773.jpg",
+"u": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/11/Ichtyologie%2C_ou%2C_Histoire_naturelle%2C_g%C3%A9n%C3%A9rale_et_particuli%C3%A8re_des_poissons_%28Pl._LI%29_BHL47760773.jpg/1920px-Ichtyologie%2C_ou%2C_Histoire_naturelle%2C_g%C3%A9n%C3%A9rale_et_particuli%C3%A8re_des_poissons_%28Pl._LI%29_BHL47760773.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
 "h": "R",
-"t": -3.7,
+"t": -2.8,
 "eye": [
-0.926,
-0.526,
-0.037
+0.91,
+0.473,
+0.035
 ],
-"by": "Unknown author Unknown author",
+"by": "Berger, D.; Berger, Friedrich Gottlieb; Berger, R. L.; Bloch, Marcus Elieser; Bodenehr, George; Haas, Peter; Hennig, J. F.; Hennig, J. F.; Krüger; Laveaux, J.-C",
 "lic": "Public domain",
+"c": [
+0.046,
+0.0517,
+0.9477,
+0.8936
+],
+"a": 0.285,
+"m": "b",
 "art": {
-"name": "ide (Leuciscus idus)",
-"look": "a thick silvery body with a greyish-olive back, a small head, yellow eyes, reddish lower fins and a forked tail"
+"name": "zander (Sander lucioperca)",
+"marks": "the two separate back fins, the long pointed head with a large mouth and the faint dark vertical bars on the sides"
 }
 }
 ],
-"crucian": [
+"weatherfish": [
 {
-"f": "Carassius carassius1.jpg",
-"u": "https://upload.wikimedia.org/wikipedia/commons/e/e9/Carassius_carassius1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"f": "Unsere Süßwasserfische (Tafel 31) (6102602321).jpg",
+"u": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Unsere_S%C3%BC%C3%9Fwasserfische_%28Tafel_31%29_%286102602321%29.jpg/1920px-Unsere_S%C3%BC%C3%9Fwasserfische_%28Tafel_31%29_%286102602321%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+"h": "L",
+"t": 51.8,
+"eye": [
+0.901,
+0.444,
+0.024
+],
+"by": "Walter, Emil",
+"lic": "Public domain",
+"c": [
+0.4466,
+0.0534,
+0.8757,
+0.7885
+],
+"a": 0.126,
+"art": {
+"name": "European weatherfish (Misgurnus fossilis)",
+"marks": "the barbels around the mouth and the dark stripes along the body"
+}
+},
+{
+"f": "Meyer Zeit-Vertreib 2 Tafel 095.jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/0/03/Meyer_Zeit-Vertreib_2_Tafel_095.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
 "h": "R",
-"t": 4.2,
+"t": -1.9,
+"eye": [
+0.908,
+0.565,
+0.014
+],
+"by": "Johann Daniel Meyer",
+"lic": "Public domain",
+"c": [
+0.1944,
+0.093,
+0.8309,
+0.4366
+],
+"a": 0.216,
+"art": {
+"name": "European weatherfish (Misgurnus fossilis)",
+"marks": "the barbels around the mouth and the dark stripes along the body"
+}
+}
+],
+"volga_pikeperch": [
+{
+"f": "FMIB 47983 Lucioperca volgensis (Pallas).jpeg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/f/fa/FMIB_47983_Lucioperca_volgensis_%28Pallas%29.jpeg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"h": "L",
+"t": -0.4,
+"eye": [
+0.923,
+0.499,
+0.043
+],
+"by": "Harry Govier Seeley",
+"lic": "Public domain",
+"c": [
+0.0,
+0.0,
+1.0,
+1.0
+],
+"a": 0.333,
+"art": {
+"name": "Volga pikeperch (Sander volgensis)",
+"marks": "the two separate back fins and the dark vertical bars; give it the natural colours of the living fish: greenish-grey back, silvery sides, white belly"
+}
+}
+],
+"vimba": [
+{
+"f": "Ichtyologie, ou, Histoire naturelle, générale et particulière des poissons (Pl. IV) BHL47760393.jpg",
+"u": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/92/Ichtyologie%2C_ou%2C_Histoire_naturelle%2C_g%C3%A9n%C3%A9rale_et_particuli%C3%A8re_des_poissons_%28Pl._IV%29_BHL47760393.jpg/1920px-Ichtyologie%2C_ou%2C_Histoire_naturelle%2C_g%C3%A9n%C3%A9rale_et_particuli%C3%A8re_des_poissons_%28Pl._IV%29_BHL47760393.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+"h": "R",
+"t": -5.3,
 "eye": [
 0.921,
-0.488,
-0.053
+0.557,
+0.038
 ],
-"by": "A. F. Lydon",
+"by": "Berger, D.; Berger, Friedrich Gottlieb; Berger, R. L.; Bloch, Marcus Elieser; Bodenehr, George; Haas, Peter; Hennig, J. F.; Hennig, J. F.; Krüger; Laveaux, J.-C",
 "lic": "Public domain",
+"c": [
+0.0756,
+0.0823,
+0.8972,
+0.9092
+],
+"a": 0.242,
 "art": {
-"name": "crucian carp (Carassius carassius)",
-"look": "a deep oval golden-bronze body with a greenish back and regular large scales, a small head with a small eye and a small mouth with thin lips, one long low dorsal fin that runs along most of the back, dull reddish fins and a slightly notched tail"
+"name": "vimba bream (Vimba vimba)",
+"marks": "the snout that sticks out over the small mouth and the long anal fin"
+}
+}
+],
+"eel": [
+{
+"f": "N450 w1150.jpg",
+"u": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/05/N450_w1150.jpg/1920px-N450_w1150.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+"h": "R",
+"t": 0.1,
+"eye": [
+0.936,
+0.355,
+0.024
+],
+"by": "Biodiversity Heritage Library",
+"lic": "Public domain",
+"c": [
+0.0,
+0.1336,
+1.0,
+0.7738
+],
+"a": 0.295,
+"art": {
+"name": "European eel (Anguilla anguilla)",
+"marks": "the long snake-like body and the one continuous fin along the back, tail and belly"
 }
 }
 ]
