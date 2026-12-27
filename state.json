@@ -1,7 +1,6 @@
 {
  "next_index": 13,
  "posted_slots": [
-  "2026-12-15-pm",
   "2026-12-16-pm",
   "2026-12-17-pm",
   "2026-12-18-pm",
@@ -12,7 +11,8 @@
   "2026-12-23-pm",
   "2026-12-24-pm",
   "2026-12-25-pm",
-  "2026-12-26-pm"
+  "2026-12-26-pm",
+  "2026-12-27-pm"
  ],
  "log": [
   {
@@ -126,10 +126,25 @@
    "photo": false,
    "prompt_src": "template",
    "prompt": "Fishing rod bending over a wooden pier by the water, close-up of the carbon rod blank. Most important: fishing rod clearly visible in the picture, photorealistic photo, natural light, sharp focus, high detail"
+  },
+  {
+   "quiz": 7,
+   "n": 9,
+   "slot": "2026-12-27-pm",
+   "at": "2026-12-27T15:05:49+00:00",
+   "photo": true,
+   "prompt_src": "quiz-fish",
+   "prompt": "рыба с фото: silver carp, Silver carp (33920420648).jpg; макет big; сцена: Underwater photograph of an empty place. Calm olive-green water, bright surface above, pale haze all around. The middle of the frame is wide open empty water. Nothing alive in the frame, no people, no text, only what is described. Realistic photo taken by a diver, natural colours, soft haze in the distance."
   }
  ],
  "held": [],
  "used": [
   25
+ ],
+ "quiz_used": [
+  7
+ ],
+ "fish": [
+  1193458346
  ]
 }
