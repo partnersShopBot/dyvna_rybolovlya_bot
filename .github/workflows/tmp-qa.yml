@@ -1,27 +1,13 @@
-name: Временно — рисунки рыб в общественном достоянии
+name: Временно — список свободных снимков автора
 on:
   push:
     branches: [tmp-qa]
 permissions:
   contents: read
 jobs:
-  art:
+  author:
     runs-on: ubuntu-latest
-    timeout-minutes: 80
-    strategy:
-      fail-fast: false
-      matrix:
-        key: [barbel, asp, salmon]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12' }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy scipy onnxruntime
-      - run: python3 art.py ${{ matrix.key }}
-      - env: { LIMIT3: '45' }
-        run: echo '{}' > done.json; echo '{}' > taken3.json; python3 qa4.py ${{ matrix.key }}
-      - run: python3 qa2q.py ${{ matrix.key }}
-      - name: Описание вырезок словами
-        continue-on-error: true
-        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '16' }
-        run: python3 vlm3.py ${{ matrix.key }} cuts:9
+      - run: python3 author.py
