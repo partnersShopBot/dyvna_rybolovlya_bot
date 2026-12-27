@@ -1,0 +1,14 @@
+name: Временно — свободные снимки
+on:
+  push:
+    branches: [tmp-deep]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 count.py
