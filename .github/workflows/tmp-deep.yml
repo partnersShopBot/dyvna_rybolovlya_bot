@@ -10,8 +10,9 @@ jobs:
     timeout-minutes: 110
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        key: [zander, wels_catfish, asp, salmon, eel, crucian, ide, weatherfish, barbel, bitterling, white_bream, bream, silver_crucian, perch, northern_pike, roach, tench, rudd, common_carp, ruffe, gudgeon, chub, burbot, sturgeon, round_goby, grayling, bleak, pumpkinseed, vimba, volga_pikeperch, sabrefish, grass_carp]
+        key: [eel, zander, bream, common_carp, perch, northern_pike, burbot, tench, rudd, roach, crucian, ide]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

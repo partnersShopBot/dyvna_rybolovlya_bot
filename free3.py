@@ -17,14 +17,14 @@ for lat in [LAT[key]] + MORE.get(key, []):
     if not t or m.get("matchType") == "NONE": print("нет вида", lat); continue
     f = js("occurrence/search", taxonKey=t, mediaType="StillImage", basisOfRecord=BOR, limit=0, facet="datasetKey", facetLimit=60)
     for c in (f.get("facets") or [{}])[0].get("counts", []):
-        if c["name"] == INAT: continue
+        if c["name"] == INAT or "observation.org" in (js("dataset/" + c["name"]).get("title") or "").lower(): continue      # Observation.org роботам с GitHub не отвечает — туда не ходим
         off = 0
         while off < min(c["count"], 30000) and time.time() - t0 < 1200:
             r = js("occurrence/search", taxonKey=t, mediaType="StillImage", basisOfRecord=BOR, datasetKey=c["name"], limit=300, offset=off); off += 300; nrec += len(r.get("results", []))
             for o in r.get("results", []):
                 for m_ in o.get("media", []):
                     u = m_.get("identifier") or ""
-                    if not FREE.search(m_.get("license") or "") or not u or u in seen: continue
+                    if not FREE.search(m_.get("license") or "") or not u or u in seen or "observation.org" in u or "waarneming.nl" in u: continue
                     seen.add(u); src = re.sub(r"^https?://(www\.|assets[^.]*\.)?", "", u).split("/")[0]; no = re.sub(r"\.(jpe?g|png)$", "", u.rstrip("/").split("/")[-1], flags=re.I)
                     rows.append(dict(title=f"{src} {no}", url=u, thumb=u, small=u, lic="CC0", licurl=m_.get("license"), artist=m_.get("creator") or m_.get("rightsHolder") or "", credit=o.get("datasetName") or src, attr="", desc=f"{lat}; {o.get('lifeStage') or ''}; obs {o.get('key')}", page=m_.get("references") or o.get("references") or f"https://www.gbif.org/occurrence/{o.get('key')}", user="", date=(o.get("eventDate") or "")[:10]))
             if r.get("endOfRecords", True): break
