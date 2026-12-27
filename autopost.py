@@ -1280,12 +1280,12 @@ IMG_NOTES = []   # почему рисовала запасная модель: 
 
 def image_model(): return env("CF_IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
 
-def image_params(model, prompt, size=None, steps=None):
+def image_params(model, prompt, size=None):
     """Параметры рисующей модели: у FLUX.2 размер и steps, у FLUX.1 только steps ≤ 8, у Leonardo (Lucid Origin, Phoenix) — размер и num_steps."""
     W, H = size or (IMG_SIZE, IMG_SIZE)
     if "flux-2" in model:
         p = {"prompt": prompt[:3000], "width": W, "height": H}
-        if "klein" not in model: p["steps"] = steps or int(env("IMAGE_STEPS", "22"))     # 22 шага: картинка, тест и запасная модель вместе укладываются в суточный лимит
+        if "klein" not in model: p["steps"] = int(env("IMAGE_STEPS", "22"))     # 22 шага: картинка, тест и запасная модель вместе укладываются в суточный лимит
         return p
     if "flux" in model: return {"prompt": prompt[:2000], "steps": int(env("IMAGE_STEPS", "8"))}
     n = int(env("IMAGE_STEPS", "20"))
@@ -1326,7 +1326,11 @@ def gen_image(prompt):
             last = e; st_ = getattr(e, "status", 0)
             if m == main: reason = why(e)
             if st_ != 400: FAILED.add(m)                               # 400 — не понравился текст запроса: с другим текстом модель ещё пригодится
-            if "daily free allocation" in str(e): break                # лимит общий на все модели
+            if "daily free allocation" in str(e):                      # лимит общий на все модели, но на самую дешёвую (≈ 100 нейронов) остатка может хватить
+                if m == SCENE_MODEL or SCENE_MODEL in FAILED: break
+                try: img = paint(SCENE_MODEL, prompt, None, BUDGET_ALL)
+                except Exception: FAILED.add(SCENE_MODEL); break
+                IMG_NOTES.append(f"на {model_name(main)} бесплатного лимита не хватило, рисовала самая дешёвая модель {model_name(SCENE_MODEL)}"); return img
             continue
         if m != main and reason and not (main in DEAD and main in TOLD):
             IMG_NOTES.append(f"{model_name(main)} не ответила, рисовала запасная модель {model_name(m)}. Причина: {reason}")
@@ -1334,8 +1338,8 @@ def gen_image(prompt):
     if reason and not IMG_NOTES: IMG_NOTES.append(f"{model_name(main)} не ответила, запасные тоже. Причина: {reason}")
     raise last or ApiError(0, "ни одна рисующая модель не ответила")
 
-def paint(model, prompt, files, budget, size=None, steps=None):
-    res = cf_run(model, image_params(model, prompt, size, steps), files=files, budget=budget)
+def paint(model, prompt, files, budget, size=None):
+    res = cf_run(model, image_params(model, prompt, size), files=files, budget=budget)
     if isinstance(res, dict): res = res.get("image") or res.get("images", [None])[0]
     img = res if isinstance(res, (bytes, bytearray)) else base64.b64decode(res or "")
     if len(img) < 1000 or not (img[:3] == b"\xff\xd8\xff" or img[:8] == b"\x89PNG\r\n\x1a\n" or img[:4] == b"RIFF"):
@@ -1501,13 +1505,6 @@ ART_SIZE = (1024, 768)
 ART_LEAD = ("Turn the painted fish in the attached picture into a real photograph of the same live {name}, seen from the side in the water. Keep exactly the same body outline, proportions, head, mouth, eye and colours, "
             "and the same number, shape, size and position of all fins{marks}. Real wet living fish, fine natural skin detail, soft daylight from above. No paper, no ink lines, no brush strokes, no text. "
             "Only this one whole fish in plain empty hazy green water.")
-# То же для вида, у которого свободных фото всего одно-два: по фото рисуется другая рыба этого вида. Мелкие модели при этом путают вид (проверено 27.12.2026), поэтому рисует основная.
-TWIN_CHAIN = (("@cf/black-forest-labs/flux-2-dev", 1),)
-TWIN_SIZE, TWIN_STEPS = (1024, 512), 16                                                                  # ≈ 1 500 нейронов
-TWIN_LEAD = ("Make a new photograph of another live {name}, the same species as the fish in the attached photo but a different individual. The whole fish from the side, head to the right, complete tail in the frame. "
-             "Keep the features of the species exactly as in the photo: body outline and proportions, shape of the head and mouth, eye, scales, and the number, shape, size and position of all fins{marks}. "
-             "What is different: the fish is swimming, its body and tail gently curved, its fins spread, the pattern and the tone of the colours slightly different, the light softer and coming from above. "
-             "Fine natural detail, realistic underwater photo. Only this one fish in plain empty hazy green water. No people, no text.")
 def mask_like(a, b):
     """Насколько совпадают силуэты двух вырезок (0–1): обе растянуты на одну рамку."""
     from PIL import Image; import numpy as np
@@ -1518,18 +1515,18 @@ def revive(cut, art):
     from PIL import Image
     scene, model = fish_tools(); w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
     bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
-    twin = art.get("twin"); prompt = (TWIN_LEAD if twin else ART_LEAD).format(name=art["name"], marks=(": " if twin else ", ") + art["marks"] if art.get("marks") else ""); best = None
-    for m, tries in TWIN_CHAIN if twin else ART_CHAIN:
+    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
+    for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
-            try: im = Image.open(io.BytesIO(paint(m, prompt, files, BUDGET_MAIN, *((TWIN_SIZE, TWIN_STEPS) if twin else (ART_SIZE,))))).convert("RGB"); new, q = scene.cut_fish(im, model(""), "R", 0); like = mask_like(cut, new)
+            try: im = Image.open(io.BytesIO(paint(m, prompt, files, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, model(""), "R", 0); like = mask_like(cut, new)
             except Exception as e:
                 say("рыбу по образцу модель не нарисовала:", why(e))
                 if "daily free allocation" in str(e): return cut
                 if getattr(e, "status", 0) not in (0, 200, 400): FAILED.add(m)
                 continue
             say(f"рыба по образцу: силуэт совпал на {like:.2f}, {q}")
-            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < (.7 if twin else .8): continue
+            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < .8: continue
             if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = best or new; continue
             return new
     return best or cut
@@ -1608,7 +1605,10 @@ def fish_picture(plan, art=False):
     try: bg = draw_scene(prompt)
     except Exception as e:
         say("сцену модель не нарисовала, беру простую воду:", why(e)); bg = scene.water(SCENE_SIZE, rng); prompt = "простая вода без модели"; low = False; layout = {"feed": "whole", "bottom": "whole", "air": "rise"}.get(layout, layout)
-    eye = tuple((used[0].get("eye") or (.93, .42))[:2]); img = scene.build(bg, cuts, layout, rng, eye, bottom=low)
+    eyes = [tuple((p.get("eye") or (.93, .42))[:2]) for p in used]
+    for i, p in enumerate(used):
+        if not art and photo_id(p) in USED_FISH: cuts[i], eyes[i] = scene.vary(cuts[i], eyes[i], rng); say("снимок уже выходил — рыба в другом повороте и тоне:", p["f"][:60])
+    eye = eyes[0]; img = scene.build(bg, cuts, layout, rng, eye, bottom=low)
     if see(img, "Is a fish clearly visible in this picture?").startswith("no"):                          # рыба потерялась в темноте или мути — нужна сцена посветлее
         say("рыбу плохо видно, беру светлую сцену"); prompt = SCENE_HEAD + random.choice(WATER["open"]) + "." + SCENE_TAIL
         try: bg = draw_scene(prompt)

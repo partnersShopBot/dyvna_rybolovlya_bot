@@ -1,27 +1,21 @@
-name: Временно — другая рыба того же вида, отчёт текстом
+name: Временно — снимки во второй раз выглядят иначе, проверка вида, отчёт текстом
 on:
   push:
     branches: [tmp-run]
 permissions:
   contents: read
 jobs:
-  gen:
+  vary:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { key: zander, idx: 1, nt: 1 }
+      matrix: { part: [0, 1, 2, 3, 4, 5] }
     steps:
       - uses: actions/checkout@v5
-      - name: Рисуем (в Telegram ничего не уходит)
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: python3 gen3.py ${{ matrix.key }} ${{ matrix.idx }} ${{ matrix.nt }}
+      - run: python3 varycheck.py ${{ matrix.part }} 6
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow
       - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 genlook.py ${{ matrix.key }}
+        run: python3 varylook.py

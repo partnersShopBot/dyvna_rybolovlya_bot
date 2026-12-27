@@ -98,6 +98,21 @@ def cut_fish(im, session, head, tilt=0.):
 
 
 # ───────────── рыба в сцене ─────────────
+def vary(cut, eye, rng):
+    """Снимок, который уже выходил, второй раз не повторяется: рыба чуть полнее или стройнее, повёрнута к камере головой или хвостом, тон и пятна света другие.
+    Вид рыбы от этого не меняется. Возвращает (новая вырезка, новое место глаза в долях вырезки)."""
+    u = lambda a, b: float(rng.uniform(a, b)); w, h = cut.size; a = np.asarray(cut, np.float32); al = a[..., 3:] / 255; c = a[..., :3] / 255
+    lum = (c @ LUM)[..., None]; warm = u(-.05, .05); c = np.clip(lum + (c - lum) * u(.82, 1.18), 0, 1) ** u(.86, 1.16) * np.float32((1 + warm, 1, 1 - warm))      # насыщенность, контраст, теплее или холоднее
+    n = np.asarray(Image.fromarray(rng.normal(size=(5, max(8, round(5 * w / h)))).astype(np.float32), "F").resize((w, h), Image.BICUBIC)); c = c * (1 + .05 * np.clip(n, -2, 2))[..., None]      # пятна света и тени
+    lay = np.concatenate([np.clip(c, 0, 1) * al, al], -1); pad = np.zeros((1, w, 4), np.float32); lay = np.concatenate([pad, lay, pad])
+    q = u(.04, .11) * (1 if rng.random() < .5 else -1); t = np.linspace(0, 1, w); k = 1 + q * (2 * t - 1); x = np.cumsum(1 / k); x = (x - x[0]) / (x[-1] - x[0]); k = k / k.max()      # ближний к камере конец крупнее
+    H = max(8, round(h * u(.94, 1.07))); y = h / 2 + (np.arange(H)[:, None] + .5 - H / 2) * h / H / k[None] + .5; y0 = np.floor(y).astype(int); fy = (y - y0)[..., None].astype(np.float32)
+    xs = x * (w - 1); x0 = np.minimum(np.floor(xs).astype(int), w - 2); fx = (xs - x0)[None, :, None].astype(np.float32); at = lambda i, j: lay[np.clip(i, 0, h + 1), j[None]]
+    o = (at(y0, x0) * (1 - fx) + at(y0, x0 + 1) * fx) * (1 - fy) + (at(y0 + 1, x0) * (1 - fx) + at(y0 + 1, x0 + 1) * fx) * fy; A = o[..., 3:]
+    out = Image.fromarray(np.concatenate([np.clip(o[..., :3] / np.maximum(A, 1e-3), 0, 1) * 255, A * 255], -1).round().astype(np.uint8), "RGBA")
+    te = float(np.interp(eye[0], x, t)); return out, (te, .5 + (eye[1] - .5) * float(np.interp(te, t, k)))
+
+
 def _warp(cut, size, cx, cy, width, angle, flip, bend):
     """(цвет, умноженный на прозрачность; прозрачность) рыбы на холсте size, в линейном свете."""
     W, H = size; w0, h0 = cut.size; k = width / w0
