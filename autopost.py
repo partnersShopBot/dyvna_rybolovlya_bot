@@ -1347,8 +1347,10 @@ def paint(model, prompt, files, budget, size=None):
 # каждый раз рисует новую. Меняются сцена, фото, размер, поворот и сторона, поэтому одинаковых картинок нет. Сборка картинки — в scene.py.
 FISH_FILE = "fish.json"
 FISH_LIBS = ("pillow==13.0.0", "numpy==2.5.3", "onnxruntime==1.29.0")
-CUT_MODEL = (("https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx", "https://huggingface.co/tomjackson2023/rembg/resolve/main/isnet-general-use.onnx", "https://huggingface.co/fofr/comfyui/resolve/main/rembg/isnet-general-use.onnx"),
-             "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a")   # вырезает рыбу (лицензия Apache-2.0): адрес, запасные адреса и контрольная сумма файла
+REMBG = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/"
+CUT_MODELS = {   # чем вырезается рыба: адреса (первый основной, дальше запасные) и контрольная сумма файла; для трудных снимков (m = b) — модель посильнее и помедленнее
+    "": ((REMBG + "isnet-general-use.onnx", "https://huggingface.co/tomjackson2023/rembg/resolve/main/isnet-general-use.onnx", "https://huggingface.co/fofr/comfyui/resolve/main/rembg/isnet-general-use.onnx"), "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a"),
+    "b": ((REMBG + "BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx",), "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333")}
 SCENE_SIZE = (1152, 864)
 SCENE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"      # сцена без рыбы: ≈ 100–160 нейронов вместо 3 300
 SCENE_CHAIN = (SCENE_MODEL, "@cf/black-forest-labs/flux-1-schnell", "@cf/black-forest-labs/flux-2-klein-9b", DEFAULT_IMAGE_MODEL, BACKUP_IMAGE_MODEL)
@@ -1423,16 +1425,16 @@ FISH_VIEW = {   # тема поста -> (макеты, сцены); макет�
     "peat": ("whole", "peat"), "beaver": ("whole", "branches"), "overhang": ("rise whole", "overhang"), "oxbow": ("whole", "lilies"), "rainbow_oil": ("whole", "dirty"), "sunkenboat": ("whole", "boat"), "dawn": ("whole", "mist surface"), "flood": ("whole", "turbid shallow"), "light": ("whole", "surface open"),
     "sunfish": ("whole big", "weeds shallow"),
 }
-FISH_KIN = {"wild carp": ("common carp",), "blue bream": ("bream",), "trout": ("brown trout", "rainbow trout"), "brown trout": ("brown trout",), "sturgeon": ("sturgeon", "sterlet"), "sterlet": ("sterlet",)}   # чьи фото подходят, если у вида своих нет (підлящик — молодой лящ)
+FISH_KIN = {"wild carp": ("common carp",), "blue bream": ("bream",), "trout": ("brown trout", "rainbow trout"), "brown trout": ("brown trout",), "sturgeon": ("sturgeon", "sterlet"), "sterlet": ("sterlet",), "any crucian": ("crucian carp", "silver crucian")}   # чьи фото подходят, если у вида своих нет (підлящик — молодой лящ)
 ON_BOTTOM = {"wels catfish", "burbot", "eel", "ruffe", "gudgeon", "round goby", "weatherfish", "sturgeon", "sterlet", "common barbel"}   # эти рыбы держатся у самого дна
-FISH_WORDS = {"northern pike": "щука pike", "perch": "окунь perch", "common carp": "короп карп carp", "wild carp": "сазан", "zander": "судак zander", "bream": "лящ лещ bream", "roach": "плотва плітка roach", "crucian carp": "карась crucian", "asp": "жерех asp", "chub": "головень голавль chub",
+FISH_WORDS = {"northern pike": "щука pike", "perch": "окунь perch", "common carp": "короп карп carp", "wild carp": "сазан", "zander": "судак zander", "bream": "лящ лещ bream", "roach": "плотва плітка roach", "any crucian": "карась crucian", "asp": "жерех asp", "chub": "головень голавль chub",
               "trout": "форель trout", "burbot": "минь налим burbot", "tench": "лин линь tench", "wels catfish": "сом catfish", "silver carp": "товстолоб товстолобик", "grass carp": "амур", "eel": "вугор", "salmon": "лосось"}
 USED_FISH = []      # какие снимки уже выходили, от старых к новым (хранится в state.json, ключ fish): берётся тот, который не выходил дольше всех
 TAKEN = []          # снимок, который попал на текущую картинку
 _FISH = {}
 
 def fish_list():
-    """Снимки по видам: {вид: [{f — файл на Commons, u — адрес, h — где голова, t — наклон, c — какую часть снимка брать, eye, a — доля рыбы на снимке, by — автор, lic — лицензия}, …]}."""
+    """Снимки по видам: {вид: [{f — файл на Commons, u — адрес, h — где голова, t — наклон, c — какую часть снимка брать, m — чем вырезать, eye, a — доля рыбы на снимке, by — автор, lic — лицензия}, …]}."""
     if "list" not in _FISH:
         try: _FISH["list"] = json.loads(Path(env("FISH_FILE", str(HERE / FISH_FILE))).read_text(encoding="utf-8"))
         except Exception as e: say("список фото рыб не прочитан:", e); _FISH["list"] = {}
@@ -1441,7 +1443,7 @@ def fish_list():
 def fish_photos(en):
     d = fish_list(); return [p for k in (en,) + (() if d.get(en) else FISH_KIN.get(en, ())) for p in d.get(k, [])]
 
-def photo_id(p): return zlib.crc32(p["f"].encode("utf-8"))
+def photo_id(p): return zlib.crc32((p["f"] + str(p.get("c") or "")).encode("utf-8"))                    # на одном снимке бывает две рыбы
 
 def photo_queue(en):
     """Снимки вида: сначала те, которые не выходили дольше всех."""
@@ -1449,7 +1451,7 @@ def photo_queue(en):
     return sorted(ps, key=lambda p: last.get(photo_id(p), -1))
 
 def fish_tools():
-    """(scene.py, модель вырезки). Чего не хватает — ставится и скачивается само; с собой в репозитории возить не нужно."""
+    """(scene.py, модель вырезки по пометке снимка). Чего не хватает — ставится и скачивается само; с собой в репозитории возить не нужно."""
     if "tools" in _FISH: return _FISH["tools"]
     try: import numpy, PIL, onnxruntime                                                                 # noqa: F401
     except ImportError:
@@ -1460,16 +1462,19 @@ def fish_tools():
     import onnxruntime as ort
     sys.path.insert(0, str(HERE)) if str(HERE) not in sys.path else None
     import scene
-    f = Path(env("CUT_MODEL_FILE", os.path.join(tempfile.gettempdir(), "isnet-general-use.onnx"))); urls, sha = CUT_MODEL; sha = env("CUT_MODEL_SHA", sha); urls = (env("CUT_MODEL_URL"),) if env("CUT_MODEL_URL") else urls; errs = []
-    if not (f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() == sha):
-        for url in urls:
-            try: _, raw, _ = http("GET", url, timeout=120, tries=2, budget=BUDGET_MAIN)
-            except Exception as e: errs.append(str(e)[:120]); continue
-            if hashlib.sha256(raw).hexdigest() == sha: f.write_bytes(raw); break
-            errs.append("файл скачался с ошибкой")
-        else: raise ApiError(0, "модель вырезки не скачалась: " + "; ".join(errs))
-    o = ort.SessionOptions(); o.enable_cpu_mem_arena = False; o.enable_mem_pattern = False
-    _FISH["tools"] = (scene, ort.InferenceSession(str(f), o, providers=["CPUExecutionProvider"])); return _FISH["tools"]
+    def model(kind=""):
+        if kind in _FISH: return _FISH[kind]
+        urls, sha = CUT_MODELS[kind]; f = Path(env("CUT_MODEL_FILE", os.path.join(tempfile.gettempdir(), urls[0].split("/")[-1]))); sha = env("CUT_MODEL_SHA", sha); urls = (env("CUT_MODEL_URL"),) if env("CUT_MODEL_URL") else urls; errs = []
+        if not (f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() == sha):
+            for url in urls:
+                try: _, raw, _ = http("GET", url, timeout=120, tries=2, budget=BUDGET_MAIN)
+                except Exception as e: errs.append(str(e)[:120]); continue
+                if hashlib.sha256(raw).hexdigest() == sha: f.write_bytes(raw); break
+                errs.append("файл скачался с ошибкой")
+            else: raise ApiError(0, "модель вырезки не скачалась: " + "; ".join(errs))
+        o = ort.SessionOptions(); o.enable_cpu_mem_arena = False; o.enable_mem_pattern = False
+        m = ort.InferenceSession(str(f), o, providers=["CPUExecutionProvider"]); m.kind = "birefnet" if kind == "b" else "isnet"; _FISH[kind] = m; return m
+    _FISH["tools"] = (scene, model); return _FISH["tools"]
 
 def fish_cut(p):
     """Вырезка рыбы со снимка p. Проверяет, что рыба одна, целая и занимает на снимке столько же места, сколько при отборе."""
@@ -1481,7 +1486,7 @@ def fish_cut(p):
         except Exception as e: errs.append(str(e)[:120]); raw = None
     if not raw: raise ApiError(0, "фото не скачалось: " + "; ".join(errs))
     if p.get("c"): im = im.crop(tuple(round(v * im.size[i % 2]) for i, v in enumerate(p["c"])))          # на снимке не одна рыба — берём только нужную
-    cut, q = scene.cut_fish(im, model, p["h"], p.get("t", 0)); a = p.get("a", q["area"]); _FISH["last"] = q
+    cut, q = scene.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0)); a = p.get("a", q["area"]); _FISH["last"] = q
     if q["share"] < .97 or q["edge"] > .012 or abs(q["area"] - a) > .12 * a + .01 or cut.size[0] < 600: raise ApiError(200, f"вырезка не прошла проверку: {q}, было {a}")
     return cut
 
@@ -1499,17 +1504,28 @@ def fish_plan(text, key=None, fish=None):
 
 def fish_look(text, key, en):
     """Макет и сцена для темы: зависят от текста, но недавние сцены не повторяются."""
+    if en == "crucian carp" and not re.search(r"золот", text, re.I): en = "any crucian"                # просто «карась» — и золотой, и серебристый
     lay, water = (x.split() for x in FISH_VIEW[key]); layout = lay[pick_of(text, len(lay), "m")]
     vs = [(w, v) for w in water for v in ({**WATER, **ABOVE})[w]]; k = pick_of(text, len(vs), "s"); vs = vs[k:] + vs[:k]; w, v = min(vs, key=lambda x: last_seen(x[1][:80]))
     return en, layout, w, v if w in ABOVE else SCENE_HEAD + v + "." + SCENE_TAIL
 
-LOOK_MODEL = "@cf/moondream/moondream3.1-9B-A2B"           # зрячая модель: проверяет, что сцена пустая (≈ 25 нейронов)
+LOOK_MODELS = ("@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/mistralai/mistral-small-3.1-24b-instruct")   # зрячие модели, по очереди: ≈ 3, 26 и 20 нейронов за вопрос
+def see(im, question):
+    """Ответ зрячей модели на вопрос о картинке («yes»/«no»); пустая строка — ни одна не ответила."""
+    b = io.BytesIO(); im.convert("RGB").resize((768, 576)).save(b, "JPEG", quality=88)
+    msg = [{"role": "user", "content": [{"type": "text", "text": question + " Answer with one word: yes or no."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()}}]}]
+    for m in LOOK_MODELS:
+        if "eye:" + m in FAILED: continue
+        try:
+            t = _llm_text(cf_run(m, {"messages": msg, "temperature": 0, "max_tokens": 20, **({"chat_template_kwargs": {"enable_thinking": False}} if "gemma" in m else {})}, tries=1, budget=BUDGET_MAIN)).strip().lower()
+            if t[:2] in ("ye", "no"): return t
+            say(f"зрячая модель {model_name(m)} ответила непонятно:", t[:80])
+        except Exception as e: say(f"зрячая модель {model_name(m)} не ответила:", str(e)[:160])
+        FAILED.add("eye:" + m)
+    return ""
 def scene_guests(im):
-    """Есть ли в пустой сцене рыба, человек или животное. Модель не ответила — считаем, что нет: картинка важнее проверки."""
-    b = io.BytesIO(); im.resize((768, 576)).save(b, "JPEG", quality=88)
-    try: r = cf_run(LOOK_MODEL, {"task": "query", "question": "Is there any fish, animal or person in this picture? Answer with one word: yes or no.", "reasoning": False, "temperature": 0, "max_tokens": 8, "image": "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()}, tries=1, budget=BUDGET_MAIN)
-    except Exception as e: say("проверка сцены не ответила:", str(e)[:200]); return False
-    return str((r or {}).get("answer") or "").strip().lower().startswith("yes")
+    """Есть ли в пустой сцене рыба, человек или животное. Никто не ответил — считаем, что нет: картинка важнее проверки."""
+    return see(im, "Is there any fish, animal or person in this picture?").startswith("yes")
 
 def draw_scene(prompt):
     """Пустая сцена 4:3: дешёвая модель; не ответила — следующая. Если в сцену попала рыба или человек, сцена рисуется заново (не больше трёх раз)."""
@@ -1547,8 +1563,13 @@ def fish_picture(plan):
     try: bg = draw_scene(prompt)
     except Exception as e:
         say("сцену модель не нарисовала, беру простую воду:", why(e)); bg = scene.water(SCENE_SIZE, rng); prompt = "простая вода без модели"; low = False; layout = {"feed": "whole", "bottom": "whole", "air": "rise"}.get(layout, layout)
-    img = scene.jpeg(scene.build(bg, cuts, layout, rng, tuple((used[0].get("eye") or (.93, .42))[:2]), bottom=low))
-    TAKEN[:] = used; return img, f"рыба с фото: {en}, {used[0]['f']}; макет {layout}; сцена: {prompt}"
+    eye = tuple((used[0].get("eye") or (.93, .42))[:2]); img = scene.build(bg, cuts, layout, rng, eye, bottom=low)
+    if see(img, "Is a fish clearly visible in this picture?").startswith("no"):                          # рыба потерялась в темноте или мути — нужна сцена посветлее
+        say("рыбу плохо видно, беру светлую сцену"); prompt = SCENE_HEAD + random.choice(WATER["open"]) + "." + SCENE_TAIL
+        try: bg = draw_scene(prompt)
+        except Exception: bg = scene.water(SCENE_SIZE, rng); prompt = "простая вода без модели"
+        layout = "whole"; img = scene.build(bg, cuts, layout, rng, eye, bottom=False)
+    img = scene.jpeg(img); TAKEN[:] = used; return img, f"рыба с фото: {en}, {used[0]['f']}; макет {layout}; сцена: {prompt}"
 
 FISH_NOTES = ("не подошли снимки рыбы", "рыба с фото")
 def note_fish(st):

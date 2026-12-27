@@ -5,13 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  live:
+  cuts:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v5
-      - run: python3 --version
-      - env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: python3 raw.py
+      - run: python3 final.py cuts ${{ matrix.n }} 4
