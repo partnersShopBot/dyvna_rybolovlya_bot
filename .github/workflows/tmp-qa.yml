@@ -1,30 +1,28 @@
-name: Временно — трудные снимки
+name: Временно — рисунки рыб в общественном достоянии
 on:
   push:
-    branches: [tmp-deep]
+    branches: [tmp-qa]
 permissions:
   contents: read
   actions: read
 jobs:
-  deep:
+  art:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        key: [wels_catfish, eel, weatherfish, burbot, grayling]
+        key: [wels_catfish, bream, eel, sabrefish, vimba, volga_pikeperch, weatherfish, rudd, bleak, crucian, ruffe, barbel, ide, white_bream, grayling, zander, perch, round_goby, chub, tench, salmon, minnow, asp, sturgeon, bitterling, pumpkinseed]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v5
-        with: { name: top, path: top, run-id: 51985454965, github-token: '${{ github.token }}' }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy scipy onnxruntime
-      - run: python3 qa4.py ${{ matrix.key }}
-      - run: python3 qa2q.py ${{ matrix.key }}; sha256sum /tmp/*.onnx; ls -la /tmp/*.onnx
-      - uses: actions/upload-artifact@v4
-        with: { name: 'cuts5-${{ matrix.key }}', path: cuts, retention-days: 5, if-no-files-found: ignore }
+      - run: python3 art.py ${{ matrix.key }}
+      - env: { LIMIT3: '45' }
+        run: echo '{}' > done.json; echo '{}' > taken3.json; python3 qa4.py ${{ matrix.key }}
+      - run: python3 qa2q.py ${{ matrix.key }}
       - name: Описание вырезок словами
         continue-on-error: true
-        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '40' }
-        run: python3 vlm3.py ${{ matrix.key }} cuts:5
+        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '16' }
+        run: python3 vlm3.py ${{ matrix.key }} cuts:7
