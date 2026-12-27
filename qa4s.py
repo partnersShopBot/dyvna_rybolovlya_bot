@@ -53,7 +53,7 @@ for r in rows:
             if edge > .008: no("обрезана краем"); print("  мимо", info, "край", round(edge, 4)); continue
             if hard and iou(a0, bb) < .55: no("модели совсем разошлись"); print("  мимо", info); continue
             sh = shape(mm)
-            if sh["body"] < 1.7: no("не рыба сбоку"); continue
+            if sh["body"] < 1.3: no("не рыба сбоку"); continue
             q2 = iou(a0, bb); soft = float(((A > 40) & (A < 215)).sum() / max(1, mm.sum())); U = seg("u2net", C1); q = iou(bb if hard else a, U > 128)
             px = np.asarray(C1)[mm]; lum = px @ np.array([.2126, .7152, .0722]); ys, xs = np.nonzero(mm); th = math.radians(sh["ang"]); dd = -(xs - xs.mean()) * math.sin(th) + (ys - ys.mean()) * math.cos(th); sh["cs"] = round(float(lum[dd > 0].mean() - lum[dd < 0].mean()))
             C1.save(f"w/{n:03d}.jpg", quality=92); f = dict(sh); f["m"] = "b" if hard else ""; print("ТРУДНЫЙ" if hard else "ЛЁГКИЙ", info, "u2net", round(q, 3), "край", round(soft, 3)); f["Lrel"] = round(sh["L"] / C1.size[0] * (c[2] - c[0]), 4)

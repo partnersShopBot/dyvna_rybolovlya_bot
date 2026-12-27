@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        key: [bream, crucian, perch, northern_pike, asp, chub, roach, tench, gudgeon, brown_trout]
+        key: [crucian]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -22,4 +22,4 @@ jobs:
       - name: Описание вырезок словами
         continue-on-error: true
         env: { GH_TOKEN: '${{ github.token }}', VLM_N: '10' }
-        run: python3 vlm3.py ${{ matrix.key }} cuts:7
+        run: python3 vlm3.py ${{ matrix.key }} cuts:8
