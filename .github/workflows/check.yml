@@ -1,6 +1,6 @@
 name: 1. Проверка настроек
 
-# Проверяет секреты, права бота в канале и связь с Cloudflare.
+# Проверяет секреты, права бота в канале, связь с Cloudflare и то, что рыба вырезается с фото.
 # Если ADMIN_CHAT_ID ещё не задан — в логе будет подсказка «chat id» вашего личного чата.
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - name: Кто писал боту (chat id)
@@ -24,5 +24,4 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_TEXT_MODELS: ${{ vars.CF_TEXT_MODELS }}
-          REFS_OFF: ${{ vars.REFS_OFF }}
         run: python3 autopost.py check
