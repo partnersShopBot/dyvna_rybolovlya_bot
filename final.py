@@ -15,7 +15,7 @@ if sys.argv[1] == "cuts":
         try: c = A.fish_cut(p)
         except Exception as x: bad += 1; print("СНИМОК✗", json.dumps({"n": i, "en": e, "f": p["f"], "why": str(x)[:300]}, ensure_ascii=False), flush=True); continue
         q = A._FISH.get("last") or {}; rng = np.random.default_rng(i); lay = ("whole", "big", "rise", "whole")[i % 4]
-        img = scene.build(scene.water(A.SCENE_SIZE, rng), [c], lay, rng, tuple((p.get("eye") or (.93, .42))[:2]), bottom=False); img.save(f"out/{i:03d}.jpg", quality=92)
+        img = scene.build(scene.water(A.SCENE_SIZE, rng), [c], lay, rng, tuple((p.get("eye") or (.93, .42))[:2]), bottom=False); img.save(f"out/{i:03d}.jpg", quality=92); c.save(f"out/{i:03d}.png")
         print("СНИМОК✓", json.dumps({"n": i, "en": e, "f": p["f"], "c": p.get("c"), "size": c.size, "a": q.get("area"), "share": q.get("share"), "edge": q.get("edge"), "lay": lay, "s": round(time.time() - t, 1)}, ensure_ascii=False), flush=True)
     print("ИТОГ", "снимков", len(ALL[n::m]), "не прошли", bad, "память, МБ", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)
 else:

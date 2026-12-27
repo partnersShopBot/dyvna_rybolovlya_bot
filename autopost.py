@@ -1478,8 +1478,9 @@ def fish_tools():
 
 def fish_cut(p):
     """Вырезка рыбы со снимка p. Проверяет, что рыба одна, целая и занимает на снимке столько же места, сколько при отборе."""
+    scene, model = fish_tools()                                                                        # сначала библиотеки, потом PIL: на GitHub их заранее нет
     from PIL import Image, ImageOps
-    scene, model = fish_tools(); ua = {"User-Agent": f"{UA} (+https://github.com/{env('GITHUB_REPOSITORY', 'github')}; one fish photo per day for a Telegram fishing channel)"}; raw = None; errs = []
+    ua = {"User-Agent": f"{UA} (+https://github.com/{env('GITHUB_REPOSITORY', 'github')}; one fish photo per day for a Telegram fishing channel)"}; raw = None; errs = []
     for url in (p["u"], f"https://commons.wikimedia.org/wiki/Special:FilePath/{urllib.parse.quote(p['f'])}?width=1920"):
         url = url.replace("https://upload.wikimedia.org", env("REF_BASE2", "https://upload.wikimedia.org")).replace("https://commons.wikimedia.org", env("REF_BASE", "https://commons.wikimedia.org"))
         try: _, raw, _ = http("GET", url, ua, timeout=40, tries=2, budget=BUDGET_MAIN); im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB"); break
