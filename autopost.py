@@ -1326,7 +1326,11 @@ def gen_image(prompt):
             last = e; st_ = getattr(e, "status", 0)
             if m == main: reason = why(e)
             if st_ != 400: FAILED.add(m)                               # 400 — не понравился текст запроса: с другим текстом модель ещё пригодится
-            if "daily free allocation" in str(e): break                # лимит общий на все модели
+            if "daily free allocation" in str(e):                      # лимит общий на все модели, но на самую дешёвую (≈ 100 нейронов) остатка может хватить
+                if m == SCENE_MODEL or SCENE_MODEL in FAILED: break
+                try: img = paint(SCENE_MODEL, prompt, None, BUDGET_ALL)
+                except Exception: FAILED.add(SCENE_MODEL); break
+                IMG_NOTES.append(f"на {model_name(main)} бесплатного лимита не хватило, рисовала самая дешёвая модель {model_name(SCENE_MODEL)}"); return img
             continue
         if m != main and reason and not (main in DEAD and main in TOLD):
             IMG_NOTES.append(f"{model_name(main)} не ответила, рисовала запасная модель {model_name(m)}. Причина: {reason}")
@@ -1601,7 +1605,11 @@ def fish_picture(plan, art=False):
     try: bg = draw_scene(prompt)
     except Exception as e:
         say("сцену модель не нарисовала, беру простую воду:", why(e)); bg = scene.water(SCENE_SIZE, rng); prompt = "простая вода без модели"; low = False; layout = {"feed": "whole", "bottom": "whole", "air": "rise"}.get(layout, layout)
-    eye = tuple((used[0].get("eye") or (.93, .42))[:2]); img = scene.build(bg, cuts, layout, rng, eye, bottom=low)
+    eyes = [tuple((p.get("eye") or (.93, .42))[:2]) for p in used]
+    for i, p in enumerate(used):
+        if not art and photo_id(p) in USED_FISH: cuts[i], eyes[i] = scene.vary(cuts[i], eyes[i], rng); say("снимок уже выходил — рыба в другом повороте и тоне:", p["f"][:60])
+    if layout == "school": cuts += [scene.vary(c, (.93, .42), rng)[0] for c in cuts[:3] for _ in range(2)]                    # в стае рыбы похожи, но не одинаковы
+    eye = eyes[0]; img = scene.build(bg, cuts, layout, rng, eye, bottom=low)
     if see(img, "Is a fish clearly visible in this picture?").startswith("no"):                          # рыба потерялась в темноте или мути — нужна сцена посветлее
         say("рыбу плохо видно, беру светлую сцену"); prompt = SCENE_HEAD + random.choice(WATER["open"]) + "." + SCENE_TAIL
         try: bg = draw_scene(prompt)
