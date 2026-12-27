@@ -1,4 +1,4 @@
-name: Временно — рыба по точному рисунку
+name: Временно — другая рыба того же вида, отчёт текстом
 on:
   push:
     branches: [tmp-run]
@@ -12,16 +12,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { key: zander, na: 2, nt: 2 }
-          - { key: asp, na: 1, nt: 1 }
-          - { key: salmon, na: 1, nt: 1 }
+          - { key: zander, idx: 1, nt: 1 }
     steps:
       - uses: actions/checkout@v5
       - name: Рисуем (в Telegram ничего не уходит)
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: python3 gen.py ${{ matrix.key }} ${{ matrix.na }} ${{ matrix.nt }}
+        run: python3 gen3.py ${{ matrix.key }} ${{ matrix.idx }} ${{ matrix.nt }}
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow
