@@ -11,9 +11,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [0, 1, 2, 3]
+        n: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v5
-      - run: cp fish_new.json fish.json && python3 final.py cuts ${{ matrix.n }} 4
+      - run: cp fish_new.json fish.json && python3 final.py cuts ${{ matrix.n }} 6
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: python3 eyes.py

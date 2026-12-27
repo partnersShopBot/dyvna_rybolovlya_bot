@@ -23,11 +23,12 @@ def enc(im, w=768): im = im.convert("RGB"); im.thumbnail((w, w)); z = io.BytesIO
 ALL = [(e, p["f"]) for e, ps in json.load(open("fish.json", encoding="utf-8")).items() for p in ps]; bad = 0
 HL, UP = "Is the head of the fish on the left side of the picture? Answer yes or no.", "Is the fish upside down, with its belly at the top? Answer yes or no."
 SIDE, ABOVE = "Is this fish photographed from the side, so that we see its whole flank, one eye and its belly line? Answer yes or no.", "Is this fish photographed from above, so that we look down on its back? Answer yes or no."
+FAKE, HURT = "Is this a drawing, a toy, a lure or a stuffed museum fish and not a photo of a real fish? Answer yes or no.", "Does the fish have blood, wounds or torn fins? Answer yes or no."
 NAT, ODD = "Does this look like a real underwater photo of a whole live fish? Answer yes or no.", "Does the fish have something wrong: a missing head or tail, a hand, a hook, a line, wounds, or a piece of another background around it? Answer yes or no."
 for f in sorted(glob.glob("out/*.png")):
     n = int(f[4:-4]); c = Image.open(f).convert("RGBA"); p = int(.06 * c.size[0]); g = Image.new("RGB", (c.size[0] + 2 * p, c.size[1] + 2 * p), (118, 134, 130)); g.paste(c, (p, p), c); full = Image.open(f"out/{n:03d}.jpg")
     try:
-        o = {"head": ask(enc(g), HL, 1, True), "head_m": ask(enc(g.transpose(Image.FLIP_LEFT_RIGHT)), HL, 1, True), "side": ask(enc(g), SIDE, 1, True), "above": ask(enc(g), ABOVE, 1, True), "odd": ask(enc(g), ODD, 1, True), "nat": ask(enc(full), NAT, 1, True)}
+        o = {"head": ask(enc(g), HL, 1, True), "head_m": ask(enc(g.transpose(Image.FLIP_LEFT_RIGHT)), HL, 1, True), "side": ask(enc(g), SIDE, 1, True), "above": ask(enc(g), ABOVE, 1, True), "odd": ask(enc(g), ODD, 1, True), "fake": ask(enc(g), FAKE, 1, True), "hurt": ask(enc(g), HURT, 1, True), "nat": ask(enc(full), NAT, 1, True)}
         ok = o["head"] < .4 < .6 < o["head_m"] and o["side"] > .5 > o["above"] and o["odd"] < .5; bad += not ok; print("ВЗГЛЯД" + ("✓ " if ok else "✗ ") + json.dumps({"n": n, "en": ALL[n][0], "f": ALL[n][1], **o}, ensure_ascii=False), flush=True)
     except Exception as x: print("ВЗГЛЯД ошибка", n, str(x)[:200], flush=True)
 print("ВЗГЛЯД ИТОГ", len(glob.glob("out/*.png")), "сомнительных", bad); p_ = globals().get("p")
