@@ -1178,10 +1178,10 @@ def quiz_prompt(q):
 def quiz_image(q):
     """(картинка|None, описание, проблемы). Без картинки викторина не выходит, поэтому попыток две."""
     problems = []; FAILED.clear(); TAKEN.clear(); plan = quiz_fish(q); p = quiz_prompt(q)[:1900]
-    if plan and fish_photos(plan[0]):
-        try: img, p2 = fish_picture(plan); return img, p2, problems + take_notes()
-        except Exception as e: problems.append(f"рыба с фото: {e}")
-    if plan: p = plan[3]                                                # рыбу взять неоткуда — только вода, выдуманной рыбы не будет
+    if plan:
+        got = fish_any(plan, q["question"], problems)
+        if got: return got[0], got[1], problems + take_notes()
+        p = plan[3]                                                     # не ответила ни одна модель: последняя попытка — просто вода
     for _ in range(2):
         try: img = gen_image(p); return img, p, problems + take_notes()
         except Exception as e: problems.append(f"фото-модель: {e}")
@@ -1447,10 +1447,10 @@ def fish_photos(en, art=False):
 
 def photo_id(p): return zlib.crc32((p["f"] + str(p.get("c") or "")).encode("utf-8"))                    # на одном снимке бывает две рыбы
 
-def photo_queue(en):
-    """Снимки вида: сначала те, которые не выходили дольше всех."""
-    last = {n: i for i, n in enumerate(USED_FISH)}; ps = fish_photos(en); random.shuffle(ps); arts = fish_photos(en, True); random.shuffle(arts)
-    return sorted(ps, key=lambda p: last.get(photo_id(p), -1)) + sorted(arts, key=lambda p: last.get(photo_id(p), -1))
+def photo_queue(en, art=False):
+    """Снимки вида (или рисунки-образцы): сначала те, которые не выходили дольше всех."""
+    last = {n: i for i, n in enumerate(USED_FISH)}; ps = fish_photos(en, art); random.shuffle(ps)
+    return sorted(ps, key=lambda p: last.get(photo_id(p), -1))
 
 def fish_tools():
     """(scene.py, модель вырезки по пометке снимка). Чего не хватает — ставится и скачивается само; с собой в репозитории возить не нужно."""
@@ -1498,28 +1498,30 @@ def fish_cut(p):
 # Форма нарисованной рыбы сверяется с образцом: тело, плавники и усы должны остаться на своих местах. Не вышло за три попытки — на картинке сам рисунок.
 ART_CHAIN = (("@cf/black-forest-labs/flux-2-klein-4b", 2),)
 ART_SIZE = (1024, 768)
-ART_LEAD = ("Turn the painted fish in the attached picture into a real photograph of the same live {name}, seen from the side in the water. Keep exactly the same body outline, proportions, head, mouth, eye and colours, "
-            "and the same number, shape, size and position of all fins{marks}. Real wet living fish, fine natural skin detail, soft daylight from above. No paper, no ink lines, no brush strokes, no text. "
-            "Only this one whole fish in plain empty hazy green water.")
+ART_LEAD = ("The attached pictures show one painted fish, a {name}: the whole fish, then close-ups of its front half and its rear half. Make a real photograph of this same live fish, the whole fish seen from the side in the water. "
+            "Keep exactly the same body outline and proportions, the same head, mouth, eye and colours, and the same number, shape, length and position of every fin.{look} Real wet living fish, natural skin with fine detail, soft daylight from above. "
+            "No paper, no ink lines, no brush strokes, no text. Only this one fish in plain empty hazy green water.")
 def mask_like(a, b):
     """Насколько совпадают силуэты двух вырезок (0–1): обе растянуты на одну рамку."""
     from PIL import Image; import numpy as np
     x, y = (np.asarray(c.getchannel("A").resize((400, 160), Image.BILINEAR)) > 127 for c in (a, b)); k = (a.size[0] / a.size[1]) / (b.size[0] / b.size[1])
     return float((x & y).sum() / max(1, (x | y).sum())) * min(k, 1 / k)
 def revive(cut, art):
-    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить}."""
+    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, look — приметы вида}."""
     from PIL import Image
-    scene, model = fish_tools(); w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS); bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small)
-    b = io.BytesIO(); bg.save(b, "JPEG", quality=95); prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
+    scene, model = fish_tools(); w, h = cut.size; big = Image.new("RGB", (round(w * 1.1), round(max(h * 1.2, w * .82))), (104, 128, 118)); big.paste(cut, ((big.size[0] - w) // 2, (big.size[1] - h) // 2), cut); files = {}
+    x0, y0, side = (big.size[0] - w) // 2, (big.size[1] - h) // 2, max(h * 1.1, w * .5)                    # образцы для модели: меньше 512×512, больше она не принимает
+    for i, box in enumerate(((0, 0, *big.size), (x0 + w - side, y0 + h / 2 - side * .38, x0 + w, y0 + h / 2 + side * .38), (x0, y0 + h / 2 - side * .38, x0 + side, y0 + h / 2 + side * .38))):
+        v = big.crop(tuple(round(t) for t in box)); v.thumbnail((508, 508), Image.LANCZOS); b = io.BytesIO(); v.save(b, "JPEG", quality=95); files[f"input_image_{i}"] = (f"fish{i}.jpg", b.getvalue(), "image/jpeg")
+    prompt = ART_LEAD.format(name=art["name"], look=" It has " + art["look"] + "." if art.get("look") else ""); best = None
     for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
-            try:
-                im = Image.open(io.BytesIO(paint(m, prompt, {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, model(""), "R", 0); like = mask_like(cut, new)
+            try: im = Image.open(io.BytesIO(paint(m, prompt, files, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, model(""), "R", 0); like = mask_like(cut, new)
             except Exception as e:
                 say("рыбу по образцу модель не нарисовала:", why(e))
-                if getattr(e, "status", 0) not in (0, 200, 400): FAILED.add(m)
                 if "daily free allocation" in str(e): return cut
+                if getattr(e, "status", 0) not in (0, 200, 400): FAILED.add(m)
                 continue
             say(f"рыба по образцу: силуэт совпал на {like:.2f}, {q}")
             if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < .8: continue
@@ -1583,11 +1585,12 @@ def draw_scene(prompt):
         if "daily free allocation" in str(last) or "живое" in str(last): break
     raise last or ApiError(0, "ни одна модель не нарисовала сцену")
 
-def fish_picture(plan):
-    """(картинка, описание для журнала). Рыба с фото в новой сцене; снимок, который не скачался или не прошёл проверку, заменяется следующим.
+def fish_picture(plan, art=False):
+    """(картинка, описание для журнала). Рыба с фото (art — нарисованная по точному рисунку вида) в новой сцене; снимок, который не скачался или не прошёл проверку, заменяется следующим.
     Если модели не нарисовали сцену (кончился лимит, сбой), фоном становится простая вода из scene.py: картинка у поста о рыбе есть всегда."""
-    en, layout, water, prompt = plan; queue = photo_queue(en); cuts = []; used = []; errs = []
+    en, layout, water, prompt = plan; queue = photo_queue(en, art); cuts = []; used = []; errs = []
     if not queue: raise ApiError(0, f"нет фото рыбы: {en}")
+    if art and layout == "school": queue = (queue * 3)[:3]                                              # каждый раз рыба рисуется заново, поэтому стая и по одному образцу получится разной
     scene, _ = fish_tools(); need = min(3, len(queue)) if layout == "school" else 1
     for p in queue[:need + 3]:
         try: cuts.append(fish_cut(p)); used.append(p)
@@ -1606,7 +1609,99 @@ def fish_picture(plan):
         try: bg = draw_scene(prompt)
         except Exception: bg = scene.water(SCENE_SIZE, rng); prompt = "простая вода без модели"
         layout = "whole"; img = scene.build(bg, cuts, layout, rng, eye, bottom=False)
-    img = scene.jpeg(img); TAKEN[:] = used; return img, f"рыба с фото: {en}, {used[0]['f']}; макет {layout}; сцена: {prompt}"
+    img = scene.jpeg(img); TAKEN[:] = used; return img, f"рыба {'по рисунку' if art else 'с фото'}: {en}, {used[0]['f']}; макет {layout}; сцена: {prompt}"
+
+FISH_LOOK = {   # как назвать рыбу рисующей модели и 4–6 проверенных примет вида (FishBase, Wikipedia, рыбоохранные службы); нужны, только когда свободного фото нет
+    "wels catfish": ("wels catfish (Silurus glanis)", "a long body with slimy scaleless dark green-brown mottled skin and a pale yellowish-white belly, a broad flat head with very small eyes and a wide mouth, two long barbels on the upper jaw and four shorter barbels on the lower jaw, a small dorsal fin set far forward and a long anal fin that reaches the tail"),
+    "northern pike": ("northern pike (Esox lucius)", "a long slim olive-green body with rows of pale yellow spots, a whitish belly, a long flat duck-bill snout with sharp teeth, and one dorsal fin set far back near the tail"),
+    "perch": ("perch (Perca fluviatilis)", "a greenish-gold body with five to eight wide dark vertical bars, a white belly, a tall spiny front dorsal fin and a soft rear dorsal fin, and orange-red pelvic and anal fins"),
+    "zander": ("zander (Sander lucioperca)", "a long slim grey-green body with faint dark vertical bands, a white belly, large glassy eyes, a pointed head with two fang-like front teeth, two dorsal fins with rows of black spots, and pale pelvic and anal fins"),
+    "common carp": ("common carp (Cyprinus carpio)", "a large thick golden-olive body with big scales, thick lips with two pairs of barbels, one long dorsal fin, and yellowish-orange lower fins"),
+    "bream": ("freshwater bronze bream (Abramis brama)", "a deep flat body about two and a half times as long as it is deep, a humped back rising behind a small head, a small dark eye, a short blunt snout with a small downturned mouth, a dark olive-brown back and dull golden-bronze sides with small neat scales, one short pointed triangular dorsal fin just behind the middle of the back, a very long anal fin, a deeply forked tail and dark grey-brown fins"),
+    "roach": ("roach fish (Rutilus rutilus)", "a silvery body with a bluish back and a white belly, a red eye, red-orange fins, and a dorsal fin above the pelvic fins"),
+    "crucian carp": ("crucian (Carassius carassius)", "a deep oval golden-bronze body with a greenish back and regular large scales, a small head with a small eye and a small mouth with thin lips, one long low dorsal fin that runs along most of the back, dull reddish fins and a slightly notched tail"),
+    "silver crucian": ("silver crucian (Carassius gibelio)", "a deep silver-grey body with a darker olive-grey back and large neat scales, a small head with a small mouth and no barbels, one long dorsal fin with a straight edge that runs along most of the back, grey fins and a slightly forked tail"),
+    "trout": ("trout", "a slim streamlined body with many small dark spots, a pale belly, a small adipose fin near the tail and a nearly square tail"),
+    "rainbow trout": ("rainbow trout (Oncorhynchus mykiss)", "a slim silvery body with a pink-red stripe along the side, small black spots on the back, sides and tail, and a small adipose fin"),
+    "brown trout": ("brown trout (Salmo trutta)", "a slim golden-brown body with black spots and red spots with pale rings, a cream belly, and a small adipose fin"),
+    "salmon": ("salmon (Salmo salar)", "a streamlined silver body with a blue-grey back, a few small black spots above the side line, a small pointed head, a small adipose fin and a slightly forked tail"),
+    "grayling": ("grayling (Thymallus thymallus)", "a slim silvery-grey body with small black spots, a small head with a small mouth, and a large tall dorsal fin with rows of dark spots and a reddish edge"),
+    "burbot": ("burbot (Lota lota)", "a long body tapering to the tail, olive-brown skin with dark marbled blotches, a flat head with a wide mouth, one barbel under the chin, a long second dorsal fin and a rounded tail"),
+    "tench": ("tench (Tinca tinca)", "a dark olive-brown back and brownish-bronze sides, skin covered with very fine tiny scales like a fine-grained texture under a layer of slime, a small bright orange-red eye, an elongated thickset body with a deep thick tail stalk, a small triangular head with a blunt snout and a small mouth with fleshy lips and one tiny barbel at each corner, thick fleshy opaque dark fins with rounded edges and no visible spiky rays, a short high rounded dorsal fin in the middle of the back, large rounded pelvic fins, and a broad tail fin with an almost straight edge"),
+    "asp": ("asp fish (Leuciscus aspius)", "a long silvery body with a dark green-blue back, a pointed head with a large mouth and a jutting lower jaw, and grey fins"),
+    "chub": ("chub (Squalius cephalus)", "a thick round body with a broad blunt head, large silvery-brass scales with dark edges, a dark tail and orange-red lower fins"),
+    "ruffe": ("ruffe (Gymnocephalus cernua)", "a small olive-brown body with dark spots, a yellowish belly, large glassy eyes, a small downturned mouth, and one long spiny dorsal fin with rows of black spots"),
+    "eel": ("eel (Anguilla anguilla)", "a long thin rounded body with smooth slimy skin, a dark olive-brown back and a yellowish belly, a small head with small eyes, and one long fin running around the tail"),
+    "sturgeon": ("sturgeon (Acipenser)", "a long grey body without scales but with rows of bony plates along the back and sides, a pointed snout with four barbels underneath, a mouth on the underside of the head, and a tail with a longer upper lobe"),
+    "bleak": ("bleak (Alburnus alburnus)", "a small slim flat silver body, a pointed head, a large eye, a small upturned mouth, pale fins and a forked tail"),
+    "silver carp": ("silver carp (Hypophthalmichthys molitrix)", "a deep silver body with tiny scales, a large head with eyes set low, an upturned mouth, and a white belly"),
+    "wild carp": ("wild carp (Cyprinus carpio)", "a long muscular golden body with large regular scales, a brownish-green back, thick lips with two pairs of barbels, one long dorsal fin and reddish lower fins"),
+    "grass carp": ("grass carp (Ctenopharyngodon idella)", "a long thick olive-silver body with large dark-edged scales, a broad blunt head, a terminal mouth, a short dorsal fin and grey fins"),
+    "white bream": ("freshwater silver bream (Blicca bjoerkna)", "a deep flat shiny silver body, a large eye, orange-red bases of the pectoral and pelvic fins, grey dorsal and tail fins and a forked tail"),
+    "round goby": ("round goby (Neogobius melanostomus)", "a small brownish-grey body with dark blotches, a large head, eyes set high on top of the head, a black spot on the first dorsal fin, and pelvic fins joined into a round disc on the belly"),
+    "sabrefish": ("sabrefish (Pelecus cultratus)", "a long slim flat silver body with a straight back and a curved belly, an upturned mouth, long pointed pectoral fins and pale fins"),
+    "ide": ("ide fish (Leuciscus idus)", "a thick silvery body with a greyish-olive back, a small head, yellow eyes, reddish lower fins and a forked tail"),
+    "common barbel": ("common barbel (Barbus barbus)", "a long slim bronze-brown body with a pale belly, a long snout with thick lips and four barbels, a mouth on the underside, and orange-tinged fins"),
+    "gudgeon": ("gudgeon (Gobio gobio)", "a small long round body, brownish above and silvery on the sides with a row of dark spots, one barbel at each corner of the mouth, and spotted fins"),
+    "volga pikeperch": ("volga pikeperch (Sander volgensis)", "a small slim silvery-grey body with clear dark vertical bars, large glassy eyes, two dorsal fins with dark spots, and pale fins"),
+    "weatherfish": ("weatherfish (Misgurnus fossilis)", "a long thin rounded brown body with dark and yellowish stripes along it, small eyes, short barbels around the mouth and a rounded tail"),
+    "rudd": ("rudd (Scardinius erythrophthalmus)", "a deep golden-green body, a yellow-orange eye, an upturned mouth, a dorsal fin set behind the pelvic fins, and red lower fins and tail"),
+    "blue bream": ("freshwater blue bream (Ballerus ballerus)", "a slim flat pale silver body, a small eye, a small upturned mouth, a long anal fin and pale fins"),
+    "sterlet": ("sterlet (Acipenser ruthenus)", "a small slim grey body with rows of whitish bony plates, a long narrow pointed snout with fringed barbels underneath, a whitish belly and a tail with a longer upper lobe"),
+    "bitterling": ("bitterling (Rhodeus amarus)", "a tiny deep silver body with a grey-green back, a thin green-blue stripe along the rear half of the side, and pale orange fins"),
+    "vimba": ("vimba (Vimba vimba)", "a slim silver body with a dark blue-grey back, a rounded snout above a small mouth on the underside, a long anal fin and reddish bases of the lower fins"),
+    "pumpkinseed": ("pumpkinseed sunfish (Lepomis gibbosus)", "a small deep round body, olive-green with orange and blue spots, wavy blue lines on the cheek, a black ear flap with a red spot and one long dorsal fin with a spiny front part"),
+    "minnow": ("common minnow (Phoxinus phoxinus)", "a tiny slim rounded body, olive-brown above with a row of dark blotches along the side, a blunt snout and pale fins"),
+}
+FISH_LOOK["any crucian"] = FISH_LOOK["silver crucian"]
+
+CATFISH_PROMPTS = (
+    "A huge wels catfish lying motionless in ambush on the river bottom beside a sunken log, side view of the whole fish. "
+    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
+    "Murky green water with small roach fish in the distance, photorealistic underwater photo, natural light, sharp focus, high detail",
+    "A huge wels catfish lying motionless in ambush on the river bottom, side view of the whole fish, eel-like long body, smooth scaleless mottled skin, "
+    "wide flat head, two long whisker-like barbels, a very long anal fin. "
+    "Murky green water, photorealistic underwater photo, natural light, sharp focus, high detail",
+    "A huge wels catfish resting in a deep river hole among large dark stones, side view of the whole fish. "          # описание сома то же, меняется только место
+    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
+    "Dim greenish water, photorealistic underwater photo, natural light, sharp focus, high detail",
+    "A huge wels catfish lying under an overhanging river bank with tree roots, side view of the whole fish. "
+    "Eel-like long body, smooth scaleless mottled dark skin, wide flat head, tiny eyes, two long whisker-like barbels, a very long anal fin, small dorsal fin. "
+    "Murky brown-green water, photorealistic underwater photo, natural light, sharp focus, high detail",
+)
+
+WORDS_OK = {"wels catfish": "Does this picture show one large catfish with a wide flat head, long whiskers and smooth skin without scales?"}
+def fish_words(plan, text):
+    """Рыба по описанию: сом — по четырём описаниям, проверенным вручную, остальные — по приметам вида. Рисует основная модель."""
+    from_list = plan[0] == "wels catfish"
+    if from_list: k = pick_of(text, len(CATFISH_PROMPTS)); p = min(CATFISH_PROMPTS[k:] + CATFISH_PROMPTS[:k], key=lambda x: last_seen(x[:120]))      # чередуются
+    else:
+        name, look = FISH_LOOK[plan[0]]; place = plan[3].replace(SCENE_HEAD, "").replace(SCENE_TAIL, "").split("Nobody in the frame")[0].strip(" .")
+        p = (f"A single {name}, realistic natural proportions and normal-sized fins, the only fish in the picture, side view of the whole fish. The fish has {look}. Place: {place}. "
+             "Photorealistic underwater photo, natural light, sharp focus, high detail. No people, no text")
+    q = WORDS_OK.get(plan[0], "Does this picture show one whole fish that looks natural, with a normal head, one tail and normal fins?"); first = None
+    for _ in range(2):
+        try: img = gen_image(p)
+        except Exception:
+            if first: break
+            raise
+        first = first or img
+        try:
+            from PIL import Image
+            if not see(Image.open(io.BytesIO(img)), q).startswith("no"): return img, p
+        except ImportError: return img, p
+        say("рыба вышла неудачно, рисую ещё раз")
+    return first, p
+
+def fish_any(plan, text, problems):
+    """Картинка с рыбой есть у каждого поста о рыбе: (картинка, описание, источник) или None, если не ответила ни одна модель.
+    Свободное фото вида → сом по проверенному описанию → точный рисунок вида, оживлённый моделью → описание вида словами."""
+    en = plan[0]; photos, arts = fish_photos(en), fish_photos(en, True)
+    ways = [("fish", lambda: fish_picture(plan))] * bool(photos) + [("fish-words", lambda: fish_words(plan, text))] * (en == "wels catfish") + [("fish-art", lambda: fish_picture(plan, True))] * bool(arts) + [("fish-words", lambda: fish_words(plan, text))] * (en != "wels catfish")
+    for src, way in ways:
+        try: fish_tools(); img, p = way(); return img, p, src
+        except Exception as e: TAKEN.clear(); problems.append(f"{FISH_NOTES[1] if src == 'fish' else 'рыба по описанию' if src == 'fish-words' else 'рыба по рисунку'}: {why(e)}")
+    return None
 
 FISH_NOTES = ("не подошли снимки рыбы", "рыба с фото")
 def note_fish(st):
@@ -1616,10 +1711,10 @@ def note_fish(st):
 def make_visual(text, rubric):
     """(фото|None, использованное описание, его источник, список проблем)"""
     problems = []; FAILED.clear(); TAKEN.clear(); plan = fish_plan(text)
-    if plan and fish_photos(plan[0]):
-        try: img, p = fish_picture(plan); return img, p, "fish", problems + take_notes()
-        except Exception as e: problems.append(f"рыба с фото: {e}")
-    if plan: p, src = plan[3], "water"                                 # рыбу взять неоткуда — только вода, выдуманной рыбы не будет
+    if plan:
+        got = fish_any(plan, text, problems)
+        if got: return (*got, problems + take_notes())
+        p, src = plan[3], "water"                                      # не ответила ни одна модель: последняя попытка — просто вода
     else:
         ms = main_scene(text); raw, info = llm_prompt(text)
         if raw: src = "llm:" + info
@@ -1838,7 +1933,7 @@ def cmd_test(a):
     else:                                                               # разные рыбы и одна картинка не о рыбе
         rows = []; seen = set()
         for r in plan[st["next_index"]: st["next_index"] + 400]:
-            p = fish_plan(r["text"]); k = p[0] if p and fish_photos(p[0]) else None
+            p = fish_plan(r["text"]); k = p[0] if p else None
             if k not in seen: seen.add(k); rows.append(r)
             if len(rows) >= max(1, a.count): break
     if not rows: raise ApiError(0, f"в плане нет поста №{a.n}")
@@ -1872,7 +1967,7 @@ def cmd_check(a):
         line(bool(p), "Cloudflare: модель-«сценарист» " + (f"работает ({info})" if p else f"не ответила: {info}"))
     if me and env("CHANNEL_ID"):
         say("✅ комментарии к каналу подключены: по средам бот добавляет к посту вопрос" if has_comments(env("CHANNEL_ID")) else "ℹ️ группа с комментариями к каналу не подключена: вопросов подписчикам не будет")
-    ps = fish_list(); say(f"ℹ️ снимков рыб: {sum(map(len, ps.values()))}, видов: {len(ps)}")
+    ps = {k: g for k in fish_list() if (g := [p for p in fish_list()[k] if not p.get("art")])}; say(f"ℹ️ снимков рыб: {sum(map(len, ps.values()))}, видов: {len(ps)}; рисунков-образцов: {sum(bool(p.get('art')) for v in fish_list().values() for p in v)}")
     try: cut = fish_cut(photo_queue(next(iter(ps)))[0]); line(True, f"рыба вырезается с фото: {cut.size[0]}×{cut.size[1]}")
     except Exception as e: line(False, f"рыба с фото не вырезается: {str(e)[:400]}")
     n = len(load_quiz(a.quiz)); say(f"✅ викторины по воскресеньям: вопросов {n}" if n else "ℹ️ викторин нет: файл quiz_uk.csv не найден, по воскресеньям выходят обычные посты")
