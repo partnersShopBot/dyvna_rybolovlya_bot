@@ -1,0 +1,127 @@
+{
+"bream": [
+{
+"f": "Abramis brama (Pieni).jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/a/a0/Abramis_brama_%28Pieni%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"h": "L",
+"t": -1.1,
+"eye": [
+0.913,
+0.482,
+0.042
+],
+"by": "encyclopedia, \"Pieni Tietosanakirja\"",
+"lic": "Public domain",
+"art": {
+"name": "common bream (Abramis brama)"
+}
+}
+],
+"sabrefish": [
+{
+"f": "Pelecus cultratus1.jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/d/d4/Pelecus_cultratus1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"h": "R",
+"t": -1.8,
+"eye": [
+0.934,
+0.317,
+0.042
+],
+"by": "Krüger",
+"lic": "Public domain",
+"art": {
+"name": "sabrefish (Pelecus cultratus)",
+"marks": "the straight back, the curved belly and the upturned mouth"
+}
+}
+],
+"crucian": [
+{
+"f": "Carassius carassius1.jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/e/e9/Carassius_carassius1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"h": "R",
+"t": 4.2,
+"eye": [
+0.921,
+0.488,
+0.053
+],
+"by": "A. F. Lydon",
+"lic": "Public domain",
+"art": {
+"name": "crucian carp (Carassius carassius)"
+}
+}
+],
+"ide": [
+{
+"f": "Leuciscus idus.jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/4/45/Leuciscus_idus.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"h": "R",
+"t": -3.7,
+"eye": [
+0.926,
+0.526,
+0.037
+],
+"by": "Unknown author Unknown author",
+"lic": "Public domain",
+"art": {
+"name": "ide (Leuciscus idus)"
+}
+},
+{
+"f": "Leuciscus idus (Pieni).jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/2/23/Leuciscus_idus_%28Pieni%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"h": "R",
+"t": 0.2,
+"eye": [
+0.923,
+0.518,
+0.041
+],
+"by": "encyclopedia, \"Pieni Tietosanakirja\"",
+"lic": "Public domain",
+"art": {
+"name": "ide (Leuciscus idus)"
+}
+}
+],
+"rudd": [
+{
+"f": "Scardinius erythrophthalmus2.jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/f/fb/Scardinius_erythrophthalmus2.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"h": "R",
+"t": -3.4,
+"eye": [
+0.918,
+0.486,
+0.041
+],
+"by": "Krüger",
+"lic": "Public domain",
+"art": {
+"name": "common rudd (Scardinius erythrophthalmus)"
+}
+}
+],
+"zander": [
+{
+"f": "Sander lucioperca 2.jpg",
+"u": "https://upload.wikimedia.org/wikipedia/commons/d/d6/Sander_lucioperca_2.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+"h": "L",
+"t": 3.1,
+"eye": [
+0.909,
+0.475,
+0.037
+],
+"by": "Krüger",
+"lic": "Public domain",
+"art": {
+"name": "zander (Sander lucioperca)"
+}
+}
+]
+}

@@ -1432,23 +1432,25 @@ FISH_WORDS = {"northern pike": "щука pike", "perch": "окунь perch", "co
 USED_FISH = []      # какие снимки уже выходили, от старых к новым (хранится в state.json, ключ fish): берётся тот, который не выходил дольше всех
 TAKEN = []          # снимок, который попал на текущую картинку
 _FISH = {}
+FREE_LIC = re.compile(r"\s*(public domain|cc0|pd)", re.I)   # свободные снимки: автора указывать не нужно. Другие бот не берёт, поэтому строк с авторами в постах не бывает
 
 def fish_list():
-    """Снимки по видам: {вид: [{f — файл на Commons, u — адрес, h — где голова, t — наклон, c — какую часть снимка брать, m — чем вырезать, eye, a — доля рыбы на снимке, by — автор, lic — лицензия}, …]}."""
+    """Снимки по видам: {вид: [{f — имя файла на Commons или номер фото на iNaturalist, u — адрес, h — где голова, t — наклон, c — какую часть снимка брать, m — чем вырезать, eye, a — доля рыбы на снимке, by — автор, lic — лицензия}, …]}."""
     if "list" not in _FISH:
-        try: _FISH["list"] = json.loads(Path(env("FISH_FILE", str(HERE / FISH_FILE))).read_text(encoding="utf-8"))
+        try: d = json.loads(Path(env("FISH_FILE", str(HERE / FISH_FILE))).read_text(encoding="utf-8")); d = {k: [p for p in v if FREE_LIC.match(p.get("lic") or "")] for k, v in d.items()}; _FISH["list"] = {k: v for k, v in d.items() if v}
         except Exception as e: say("список фото рыб не прочитан:", e); _FISH["list"] = {}
     return _FISH["list"]
 
-def fish_photos(en):
-    d = fish_list(); return [p for k in (en,) + (() if d.get(en) else FISH_KIN.get(en, ())) for p in d.get(k, [])]
+def fish_photos(en, art=False):
+    """Снимки вида; art=True — рисунки-образцы, по которым модель рисует рыбу, когда свободных снимков нет."""
+    d = {k: [p for p in v if bool(p.get("art")) == art] for k, v in fish_list().items()}; return [p for k in (en,) + (() if d.get(en) else FISH_KIN.get(en, ())) for p in d.get(k, [])]
 
 def photo_id(p): return zlib.crc32((p["f"] + str(p.get("c") or "")).encode("utf-8"))                    # на одном снимке бывает две рыбы
 
 def photo_queue(en):
     """Снимки вида: сначала те, которые не выходили дольше всех."""
-    last = {n: i for i, n in enumerate(USED_FISH)}; ps = fish_photos(en); random.shuffle(ps)
-    return sorted(ps, key=lambda p: last.get(photo_id(p), -1))
+    last = {n: i for i, n in enumerate(USED_FISH)}; ps = fish_photos(en); random.shuffle(ps); arts = fish_photos(en, True); random.shuffle(arts)
+    return sorted(ps, key=lambda p: last.get(photo_id(p), -1)) + sorted(arts, key=lambda p: last.get(photo_id(p), -1))
 
 def fish_tools():
     """(scene.py, модель вырезки по пометке снимка). Чего не хватает — ставится и скачивается само; с собой в репозитории возить не нужно."""
@@ -1481,15 +1483,49 @@ def fish_cut(p):
     scene, model = fish_tools()                                                                        # сначала библиотеки, потом PIL: на GitHub их заранее нет
     from PIL import Image, ImageOps
     ua = {"User-Agent": f"{UA} (+https://github.com/{env('GITHUB_REPOSITORY', 'github')}; one fish photo per day for a Telegram fishing channel)"}; raw = None; errs = []
-    for url in (p["u"], f"https://commons.wikimedia.org/wiki/Special:FilePath/{urllib.parse.quote(p['f'])}?width=1920"):
-        url = url.replace("https://upload.wikimedia.org", env("REF_BASE2", "https://upload.wikimedia.org")).replace("https://commons.wikimedia.org", env("REF_BASE", "https://commons.wikimedia.org"))
+    spare = f"https://commons.wikimedia.org/wiki/Special:FilePath/{urllib.parse.quote(p['f'])}?width=1920" if "wikimedia.org" in p["u"] else p["u"].replace("/original.", "/large.")
+    for url in (p["u"], spare):
+        url = url.replace("https://upload.wikimedia.org", env("REF_BASE2", "https://upload.wikimedia.org")).replace("https://commons.wikimedia.org", env("REF_BASE", "https://commons.wikimedia.org")).replace("https://inaturalist-open-data.s3.amazonaws.com", env("REF_BASE3", "https://inaturalist-open-data.s3.amazonaws.com"))
         try: _, raw, _ = http("GET", url, ua, timeout=40, tries=2, budget=BUDGET_MAIN); im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB"); break
         except Exception as e: errs.append(str(e)[:120]); raw = None
     if not raw: raise ApiError(0, "фото не скачалось: " + "; ".join(errs))
     if p.get("c"): im = im.crop(tuple(round(v * im.size[i % 2]) for i, v in enumerate(p["c"])))          # на снимке не одна рыба — берём только нужную
     cut, q = scene.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0)); a = p.get("a", q["area"]); _FISH["last"] = q
     if q["share"] < .97 or q["edge"] > .012 or abs(q["area"] - a) > .12 * a + .01 or cut.size[0] < 600: raise ApiError(200, f"вырезка не прошла проверку: {q}, было {a}")
-    return cut
+    return revive(cut, p["art"]) if p.get("art") else cut
+
+# Свободного фото вида нет — рыбу рисует модель, но не по словам, а по точному цветному рисунку этого вида из старых определителей (общественное достояние).
+# Форма нарисованной рыбы сверяется с образцом: тело, плавники и усы должны остаться на своих местах. Не вышло за три попытки — на картинке сам рисунок.
+ART_CHAIN = (("@cf/black-forest-labs/flux-2-klein-4b", 2),)
+ART_SIZE = (1024, 768)
+ART_LEAD = ("Turn the painted fish in the attached picture into a real photograph of the same live {name}, seen from the side in the water. Keep exactly the same body outline, proportions, head, mouth, eye and colours, "
+            "and the same number, shape, size and position of all fins{marks}. Real wet living fish, fine natural skin detail, soft daylight from above. No paper, no ink lines, no brush strokes, no text. "
+            "Only this one whole fish in plain empty hazy green water.")
+def mask_like(a, b):
+    """Насколько совпадают силуэты двух вырезок (0–1): обе растянуты на одну рамку."""
+    from PIL import Image; import numpy as np
+    x, y = (np.asarray(c.getchannel("A").resize((400, 160), Image.BILINEAR)) > 127 for c in (a, b)); k = (a.size[0] / a.size[1]) / (b.size[0] / b.size[1])
+    return float((x & y).sum() / max(1, (x | y).sum())) * min(k, 1 / k)
+def revive(cut, art):
+    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить}."""
+    from PIL import Image
+    scene, model = fish_tools(); w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS); bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small)
+    b = io.BytesIO(); bg.save(b, "JPEG", quality=95); prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
+    for m, tries in ART_CHAIN:
+        for _ in range(tries):
+            if m in FAILED: break
+            try:
+                im = Image.open(io.BytesIO(paint(m, prompt, {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, model(""), "R", 0); like = mask_like(cut, new)
+            except Exception as e:
+                say("рыбу по образцу модель не нарисовала:", why(e))
+                if getattr(e, "status", 0) not in (0, 200, 400): FAILED.add(m)
+                if "daily free allocation" in str(e): return cut
+                continue
+            say(f"рыба по образцу: силуэт совпал на {like:.2f}, {q}")
+            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < .8: continue
+            if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = best or new; continue
+            return new
+    return best or cut
 
 def fish_plan(text, key=None, fish=None):
     """(вид рыбы, макет, сцена, описание сцены) для поста или вопроса; None — рыба на картинке не нужна. key и fish — для викторины (там они заданы явно)."""
@@ -1576,14 +1612,6 @@ FISH_NOTES = ("не подошли снимки рыбы", "рыба с фото
 def note_fish(st):
     """Запоминает снимки с этой картинки, чтобы они вернулись нескоро."""
     if TAKEN: st["fish"] = (st.get("fish", []) + [photo_id(p) for p in TAKEN])[-600:]
-
-def fish_credit(link=True):
-    """Строка с автором снимка, если лицензия этого требует: (текст, HTML). В викторине без ссылки: в адресе снимка есть название рыбы."""
-    rows = [p for p in TAKEN if p.get("lic") and not re.match(r"public domain|cc0|pd", p["lic"], re.I)]
-    if not rows: return "", ""
-    names = list(dict.fromkeys((p["by"], p["lic"], p["f"]) for p in rows)); t = "\n📷 " + ("Фото риби: " if link else "Фото: ") + "; ".join(f"{b}, {l}" for b, l, _ in names) + " (змінено)"
-    h = "\n📷 " + ("Фото риби: " if link else "Фото: ") + "; ".join((f'<a href="https://commons.wikimedia.org/wiki/File:{urllib.parse.quote(f.replace(" ", "_"))}">' if link else "") + html.escape(b, quote=False) + ("</a>" if link else "") + ", " + html.escape(l, quote=False) for b, l, f in names) + " (змінено)"
-    return t, h
 
 def make_visual(text, rubric):
     """(фото|None, использованное описание, его источник, список проблем)"""
@@ -1713,7 +1741,7 @@ def post_quiz(a, plan, st, slot, now, q):
     new.setdefault("log", []).append({"quiz": q["id"], "n": q["post"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "photo": True, "prompt_src": "quiz-fish" if TAKEN else "quiz", "prompt": prompt})
     notes = []
     def send():
-        try: done, more = send_quiz(chat, q, img, quiz_tags(q, plan) + fish_credit(False)[0])
+        try: done, more = send_quiz(chat, q, img, quiz_tags(q, plan))
         except Unsure as e: done, more = True, [UNSURE_NOTE.format(e)]
         notes.extend(more); return done
     ok = publish(a.state, new, send)
@@ -1766,13 +1794,13 @@ def do_post(a):
     ask = weekly_question(row["rubric"], tags, st, day)
     if ask and not has_comments(chat): say("комментарии к каналу не подключены, вопрос подписчикам не добавляю"); ask = ""
     if ask: st["asked"] = (st.get("asked", []) + [ask_id(ask)])[-300:]; say("вопрос подписчикам:", ask)
-    tail = (f"\n\n💬 {ask} {ASK_TAILS[pick_of(ask, len(ASK_TAILS))]}" if ask else "") + "\n\n" + tags; credit, credit_html = fish_credit()
+    tail = (f"\n\n💬 {ask} {ASK_TAILS[pick_of(ask, len(ASK_TAILS))]}" if ask else "") + "\n\n" + tags
     st.update(moved); st.setdefault("posted_slots", []).append(slot); note_fish(st)
     st.setdefault("log", []).append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                       "photo": bool(img), "prompt_src": src, "prompt": prompt})
     with_photo = [False]
     def send():
-        try: with_photo[0] = send_post(chat, row["text"] + tail + credit, img, bold_title(row["text"], row["rubric"]) + html.escape(tail, quote=False) + credit_html)
+        try: with_photo[0] = send_post(chat, row["text"] + tail, img, bold_title(row["text"], row["rubric"]) + html.escape(tail, quote=False))
         except Unsure as e: with_photo[0] = bool(img); problems.append(UNSURE_NOTE.format(e))
         return True
     publish(a.state, st, send); with_photo = with_photo[0]              # не вышло — исключение, отметка снимается
@@ -1795,9 +1823,9 @@ def test_post_for(plan, word):
     raise ApiError(0, f"в плане нет поста, где «{word}» видно целиком")
 def test_send(admin, row, img, prompt, src, problems):
     """Пробный пост в личку: картинка с текстом, как в канале, и отдельно — как она сделана."""
-    credit, credit_html = fish_credit() if src == "fish" else ("", ""); tags = post_tags(row["text"], row["rubric"]); head = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n"
+    tags = post_tags(row["text"], row["rubric"]); head = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n"
     text = head + row["text"] + "\n\n" + tags
-    if img: send_post(admin, text + credit, img, html.escape(head, quote=False) + bold_title(row["text"], row["rubric"]) + "\n\n" + html.escape(tags, quote=False) + credit_html)
+    if img: send_post(admin, text, img, html.escape(head, quote=False) + bold_title(row["text"], row["rubric"]) + "\n\n" + html.escape(tags, quote=False))
     else: tg("sendMessage", {"chat_id": admin, "text": text[:3800] + "\n\n❌ картинка не получилась"})
     tg("sendMessage", {"chat_id": admin, "text": (f"Как сделана картинка ({src}):\n{prompt}" + ("\n\nсбои:\n" + "\n".join(problems) if problems else ""))[:4000]})
 def spent_text(): n = sum(float(x) for _, x in SPENT if re.fullmatch(r"[\d.]+", x)); return f"Потрачено {round(n)} из 10 000 бесплатных нейронов Cloudflare за сутки." if SPENT else "Лимит Cloudflare не потрачен."

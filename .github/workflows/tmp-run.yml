@@ -1,26 +1,32 @@
-name: Временно — проверка нового бота
+name: Временно — рыба по точному рисунку
 on:
   push:
     branches: [tmp-run]
 permissions:
   contents: read
 jobs:
-  main:
+  gen:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-      CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
-      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { key: bream, na: 1, nt: 3 }
+          - { key: sabrefish, na: 1, nt: 2 }
+          - { key: crucian, na: 1, nt: 1 }
+          - { key: ide, na: 2, nt: 1 }
+          - { key: rudd, na: 1, nt: 1 }
+          - { key: zander, na: 1, nt: 1 }
     steps:
       - uses: actions/checkout@v5
-        with: { ref: main }
-      - run: git log --oneline -1
-      - name: Проверка настроек того, что лежит в main (сообщений нет)
-        continue-on-error: true
-        run: python3 autopost.py check
-      - name: Что бот сделает 27.12 в 17:07 (ничего не публикуется)
-        run: FAKE_NOW=2026-12-27T17:07:00+02:00 python3 autopost.py post --dry-run
-      - name: А 29.12, 30.12 и 06.01
-        run: for d in 2026-12-29 2026-12-30 2027-01-06; do FAKE_NOW=${d}T17:07:00+02:00 python3 autopost.py post --dry-run | tail -3 | cut -c1-300; done
+      - name: Рисуем (в Telegram ничего не уходит)
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: python3 gen.py ${{ matrix.key }} ${{ matrix.na }} ${{ matrix.nt }}
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: python3 genlook.py ${{ matrix.key }}
