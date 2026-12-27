@@ -22,10 +22,8 @@ def ask(b64, text):
     return round(y / max(y + n_, 1e-6), 2)
 Q = {"photo": "Does this fish look like a real photograph and not like a painting or a drawing? Answer yes or no.", "odd": "Is there anything wrong with the anatomy of this fish: extra or missing fins, two heads, deformed mouth, wrong eye? Answer yes or no.", "nice": "Would this cut-out look natural if it were placed in an underwater scene as a swimming fish? Answer yes or no."}
 t0 = time.time()
-for n, k, f_ in J:
-    if time.time() - t0 > 2400: print("время вышло"); break
-    r = {}
-    for t in "a1":
-        g = on_grey(Image.open(f"o/{n}_{t}.png")); g.thumbnail((896, 896)); b = io.BytesIO(); g.save(b, "JPEG", quality=92); b = base64.b64encode(b.getvalue()).decode(); r[t] = {q: ask(b, x) for q, x in Q.items()}
-    print("ВИДЖУ", k, "|", f_[:50], "| снимок", r["a"], "| вариант", r["1"], flush=True)
+for n, k, f_, T in J:
+    for t in T:
+        if time.time() - t0 > 2700: print("время вышло"); break
+        g = on_grey(Image.open(f"o/{n}_{t}.png")); g.thumbnail((896, 896)); b = io.BytesIO(); g.save(b, "JPEG", quality=92); b = base64.b64encode(b.getvalue()).decode(); r = {q: ask(b, x) for q, x in Q.items()}; print("ВИДЖУ", k, "|", f_[:40], "|", t, "|", json.dumps(r), flush=True)
 p.terminate()
