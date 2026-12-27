@@ -1,4 +1,4 @@
-name: Временно — почему не прошли известные снимки
+name: Временно — свободные снимки известных авторов
 on:
   push:
     branches: [tmp-qa]
@@ -7,10 +7,19 @@ permissions:
 jobs:
   special:
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        key: [bream, crucian, perch, northern_pike, asp, chub, roach, tench, gudgeon, brown_trout]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q "transformers<5" pillow numpy scipy onnxruntime
-      - run: python3 special.py
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy scipy onnxruntime
+      - run: python3 qa4s.py ${{ matrix.key }}
+      - run: python3 qa2q.py ${{ matrix.key }}
+      - name: Описание вырезок словами
+        continue-on-error: true
+        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '10' }
+        run: python3 vlm3.py ${{ matrix.key }} cuts:7
