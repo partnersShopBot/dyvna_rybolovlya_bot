@@ -1,4 +1,4 @@
-name: Временно — свободные снимки
+name: Временно — свободные фото по названиям на разных языках
 on:
   push:
     branches: [tmp-deep]
@@ -6,38 +6,27 @@ permissions:
   contents: read
   actions: read
 jobs:
-  free:
+  pick:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        key: [wels_catfish, zander, asp, salmon, barbel, vimba, volga_pikeperch, weatherfish, sabrefish, eel]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
         with: { name: top, path: top, run-id: 51985454965, github-token: '${{ github.token }}' }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow
-      - run: python3 free.py
-      - uses: actions/upload-artifact@v4
-        with: { name: free, path: free, retention-days: 5 }
-  pick:
-    needs: free
-    runs-on: ubuntu-latest
-    timeout-minutes: 170
-    strategy:
-      fail-fast: false
-      matrix:
-        key: [northern_pike, perch, common_carp, zander, bream, wels_catfish, roach, silver_crucian, crucian, asp, salmon, chub, brown_trout, rainbow_trout, burbot, tench, silver_carp, grass_carp, bleak, ruffe, sturgeon, rudd, sabrefish, barbel, ide, round_goby, grayling, vimba, weatherfish, minnow, white_bream, bitterling, pumpkinseed, eel, volga_pikeperch]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
-        with: { name: free, path: top }
+        with: { name: free, path: free, run-id: 52144214535, github-token: '${{ github.token }}' }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy scipy onnxruntime
-      - env: { LIMIT3: '220' }
-        run: python3 qa4.py ${{ matrix.key }}
+      - run: python3 free2.py ${{ matrix.key }}
+      - env: { LIMIT3: '120' }
+        run: echo '{}' > done.json; echo '{}' > taken3.json; python3 qa4.py ${{ matrix.key }}
       - run: python3 qa2q.py ${{ matrix.key }}
       - name: Описание вырезок словами
         continue-on-error: true
-        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '40' }
-        run: python3 vlm3.py ${{ matrix.key }} cuts:6
+        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '24' }
+        run: python3 vlm3.py ${{ matrix.key }} cuts:9
