@@ -5,12 +5,22 @@ on:
 permissions:
   contents: read
 jobs:
-  live:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
     steps:
       - uses: actions/checkout@v5
-      - env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: python3 final.py live 15 17
+      - name: Проверка настроек без личного чата (сообщений нет)
+        continue-on-error: true
+        run: python3 autopost.py check
+      - name: Что бот сделает 27.12 в 17:07 (ничего не публикуется)
+        run: FAKE_NOW=2026-12-27T17:07:00+02:00 python3 autopost.py post --dry-run
+      - name: Что бот сделает 28.12 и 29.12
+        run: |
+          FAKE_NOW=2026-12-28T17:07:00+02:00 python3 autopost.py post --dry-run | tail -12
+          FAKE_NOW=2026-12-29T17:07:00+02:00 python3 autopost.py post --dry-run | tail -12
