@@ -24,7 +24,7 @@ else:
         im = Image.open(io.BytesIO(img)); b = io.BytesIO(); im.resize((896, 672)).save(b, "JPEG", quality=90); u = "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
         q = "Describe this picture in three short sentences: what fish is in it (the most likely species), what is around it, and does anything look strange, unnatural or pasted?"
         return A._llm_text(A.cf_run(A.LOOK_MODELS[0], {"messages": [{"role": "user", "content": [{"type": "text", "text": q}, {"type": "image_url", "image_url": {"url": u}}]}], "temperature": 0, "max_tokens": 160, "chat_template_kwargs": {"enable_thinking": False}}, tries=1))
-    jobs = [("викторина 7", A.quiz_fish(next(q for q in Q if str(q["id"]) == "7")))]
+    jobs = [("викторина 7", A.quiz_fish(next(q for q in Q if str(q["id"]) == "7")))] if not os.getenv("NOQUIZ") else []
     for n in sys.argv[2:]: r = next(r for r in PLAN if str(r["n"]) == n); jobs.append((f"пост №{n} {A.headline(r['text'])[:60]}", A.fish_plan(r["text"])))
     for name, plan in jobs:
         A.restart_clock(); A.SPENT.clear(); A.TAKEN.clear(); t = time.time()
