@@ -1,13 +1,13 @@
-name: Временно — список свободных снимков автора
+name: Временно — свободные снимки в GBIF, отчёт текстом
 on:
   push:
     branches: [tmp-qa]
 permissions:
   contents: read
 jobs:
-  author:
+  gbif:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-      - run: python3 author.py
+      - run: python3 gbif.py
