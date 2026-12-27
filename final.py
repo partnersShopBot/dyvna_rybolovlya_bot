@@ -22,7 +22,8 @@ else:
     PLAN = A.load_plan("plan_uk.csv"); Q = A.load_quiz("quiz_uk.csv"); import base64
     def look(img):
         im = Image.open(io.BytesIO(img)); b = io.BytesIO(); im.resize((896, 672)).save(b, "JPEG", quality=90); u = "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
-        r = A.cf_run(A.LOOK_MODEL, {"task": "query", "question": "Describe this picture in three sentences: what fish is in it, what is around it, and does anything look strange or unnatural?", "reasoning": False, "temperature": 0, "max_tokens": 160, "image": u}, tries=1); return str((r or {}).get("answer"))
+        q = "Describe this picture in three short sentences: what fish is in it (the most likely species), what is around it, and does anything look strange, unnatural or pasted?"
+        return A._llm_text(A.cf_run(A.LOOK_MODELS[0], {"messages": [{"role": "user", "content": [{"type": "text", "text": q}, {"type": "image_url", "image_url": {"url": u}}]}], "temperature": 0, "max_tokens": 160, "chat_template_kwargs": {"enable_thinking": False}}, tries=1))
     jobs = [("викторина 7", A.quiz_fish(next(q for q in Q if str(q["id"]) == "7")))]
     for n in sys.argv[2:]: r = next(r for r in PLAN if str(r["n"]) == n); jobs.append((f"пост №{n} {A.headline(r['text'])[:60]}", A.fish_plan(r["text"])))
     for name, plan in jobs:
