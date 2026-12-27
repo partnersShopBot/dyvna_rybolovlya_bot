@@ -1432,11 +1432,12 @@ FISH_WORDS = {"northern pike": "щука pike", "perch": "окунь perch", "co
 USED_FISH = []      # какие снимки уже выходили, от старых к новым (хранится в state.json, ключ fish): берётся тот, который не выходил дольше всех
 TAKEN = []          # снимок, который попал на текущую картинку
 _FISH = {}
+FREE_LIC = re.compile(r"\s*(public domain|cc0|pd)", re.I)   # свободные снимки: автора указывать не нужно. Другие бот не берёт, поэтому строк с авторами в постах не бывает
 
 def fish_list():
     """Снимки по видам: {вид: [{f — файл на Commons, u — адрес, h — где голова, t — наклон, c — какую часть снимка брать, m — чем вырезать, eye, a — доля рыбы на снимке, by — автор, lic — лицензия}, …]}."""
     if "list" not in _FISH:
-        try: _FISH["list"] = json.loads(Path(env("FISH_FILE", str(HERE / FISH_FILE))).read_text(encoding="utf-8"))
+        try: d = json.loads(Path(env("FISH_FILE", str(HERE / FISH_FILE))).read_text(encoding="utf-8")); d = {k: [p for p in v if FREE_LIC.match(p.get("lic") or "")] for k, v in d.items()}; _FISH["list"] = {k: v for k, v in d.items() if v}
         except Exception as e: say("список фото рыб не прочитан:", e); _FISH["list"] = {}
     return _FISH["list"]
 
@@ -1577,14 +1578,6 @@ def note_fish(st):
     """Запоминает снимки с этой картинки, чтобы они вернулись нескоро."""
     if TAKEN: st["fish"] = (st.get("fish", []) + [photo_id(p) for p in TAKEN])[-600:]
 
-def fish_credit(link=True):
-    """Строка с автором снимка, если лицензия этого требует: (текст, HTML). В викторине без ссылки: в адресе снимка есть название рыбы."""
-    rows = [p for p in TAKEN if p.get("lic") and not re.match(r"public domain|cc0|pd", p["lic"], re.I)]
-    if not rows: return "", ""
-    names = list(dict.fromkeys((p["by"], p["lic"], p["f"]) for p in rows)); t = "\n📷 " + ("Фото риби: " if link else "Фото: ") + "; ".join(f"{b}, {l}" for b, l, _ in names) + " (змінено)"
-    h = "\n📷 " + ("Фото риби: " if link else "Фото: ") + "; ".join((f'<a href="https://commons.wikimedia.org/wiki/File:{urllib.parse.quote(f.replace(" ", "_"))}">' if link else "") + html.escape(b, quote=False) + ("</a>" if link else "") + ", " + html.escape(l, quote=False) for b, l, f in names) + " (змінено)"
-    return t, h
-
 def make_visual(text, rubric):
     """(фото|None, использованное описание, его источник, список проблем)"""
     problems = []; FAILED.clear(); TAKEN.clear(); plan = fish_plan(text)
@@ -1713,7 +1706,7 @@ def post_quiz(a, plan, st, slot, now, q):
     new.setdefault("log", []).append({"quiz": q["id"], "n": q["post"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "photo": True, "prompt_src": "quiz-fish" if TAKEN else "quiz", "prompt": prompt})
     notes = []
     def send():
-        try: done, more = send_quiz(chat, q, img, quiz_tags(q, plan) + fish_credit(False)[0])
+        try: done, more = send_quiz(chat, q, img, quiz_tags(q, plan))
         except Unsure as e: done, more = True, [UNSURE_NOTE.format(e)]
         notes.extend(more); return done
     ok = publish(a.state, new, send)
@@ -1766,13 +1759,13 @@ def do_post(a):
     ask = weekly_question(row["rubric"], tags, st, day)
     if ask and not has_comments(chat): say("комментарии к каналу не подключены, вопрос подписчикам не добавляю"); ask = ""
     if ask: st["asked"] = (st.get("asked", []) + [ask_id(ask)])[-300:]; say("вопрос подписчикам:", ask)
-    tail = (f"\n\n💬 {ask} {ASK_TAILS[pick_of(ask, len(ASK_TAILS))]}" if ask else "") + "\n\n" + tags; credit, credit_html = fish_credit()
+    tail = (f"\n\n💬 {ask} {ASK_TAILS[pick_of(ask, len(ASK_TAILS))]}" if ask else "") + "\n\n" + tags
     st.update(moved); st.setdefault("posted_slots", []).append(slot); note_fish(st)
     st.setdefault("log", []).append({"n": row["n"], "slot": slot, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                       "photo": bool(img), "prompt_src": src, "prompt": prompt})
     with_photo = [False]
     def send():
-        try: with_photo[0] = send_post(chat, row["text"] + tail + credit, img, bold_title(row["text"], row["rubric"]) + html.escape(tail, quote=False) + credit_html)
+        try: with_photo[0] = send_post(chat, row["text"] + tail, img, bold_title(row["text"], row["rubric"]) + html.escape(tail, quote=False))
         except Unsure as e: with_photo[0] = bool(img); problems.append(UNSURE_NOTE.format(e))
         return True
     publish(a.state, st, send); with_photo = with_photo[0]              # не вышло — исключение, отметка снимается
@@ -1795,9 +1788,9 @@ def test_post_for(plan, word):
     raise ApiError(0, f"в плане нет поста, где «{word}» видно целиком")
 def test_send(admin, row, img, prompt, src, problems):
     """Пробный пост в личку: картинка с текстом, как в канале, и отдельно — как она сделана."""
-    credit, credit_html = fish_credit() if src == "fish" else ("", ""); tags = post_tags(row["text"], row["rubric"]); head = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n"
+    tags = post_tags(row["text"], row["rubric"]); head = f"🧪 ТЕСТ · пост №{row['n']} · {row['rubric']}\n\n"
     text = head + row["text"] + "\n\n" + tags
-    if img: send_post(admin, text + credit, img, html.escape(head, quote=False) + bold_title(row["text"], row["rubric"]) + "\n\n" + html.escape(tags, quote=False) + credit_html)
+    if img: send_post(admin, text, img, html.escape(head, quote=False) + bold_title(row["text"], row["rubric"]) + "\n\n" + html.escape(tags, quote=False))
     else: tg("sendMessage", {"chat_id": admin, "text": text[:3800] + "\n\n❌ картинка не получилась"})
     tg("sendMessage", {"chat_id": admin, "text": (f"Как сделана картинка ({src}):\n{prompt}" + ("\n\nсбои:\n" + "\n".join(problems) if problems else ""))[:4000]})
 def spent_text(): n = sum(float(x) for _, x in SPENT if re.fullmatch(r"[\d.]+", x)); return f"Потрачено {round(n)} из 10 000 бесплатных нейронов Cloudflare за сутки." if SPENT else "Лимит Cloudflare не потрачен."
