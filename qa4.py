@@ -14,7 +14,8 @@ def det(im, text, thr):
 def inter(a, b): w = min(a[2], b[2]) - max(a[0], b[0]); h = min(a[3], b[3]) - max(a[1], b[1]); return max(0, w) * max(0, h)
 ar_ = lambda b: (b[2] - b[0]) * (b[3] - b[1])
 ALL = json.load(open("top/index.json"))[key]; P = lambda r, k: r["p"].get(k, 0)
-rows = [r for r in ALL if r["title"] not in DONE and P(r, "draw") < .4 and P(r, "food") < .4 and P(r, "museum") < .4 and P(r, "map") < .3 and P(r, "land") < .7 and P(r, "boat") < .7 and P(r, "eggs") < .5 and P(r, "hand") < .8]
+OK_ = lambda r: P(r, "draw") < .4 and P(r, "food") < .4 and P(r, "museum") < .4 and P(r, "map") < .3 and P(r, "land") < .7 and P(r, "boat") < .7 and P(r, "eggs") < .5 and P(r, "hand") < .8
+rows = [r for r in ALL if r["title"] not in DONE and (not OK_(r) and P(r, "draw") < .6 and P(r, "map") < .6 if os.environ.get("RELAX") else OK_(r))]      # RELAX — те, до которых в прошлый раз не дошло
 rows.sort(key=lambda r: -(r["score"] + .5 * (P(r, "aqua") + P(r, "under") + P(r, "plain") + P(r, "dead")) - .4 * P(r, "hand"))); print("третий круг:", key, "всего", len(ALL), "смотрю", min(len(rows), LIMIT3)); rows = rows[:LIMIT3]
 os.makedirs("w", exist_ok=True); out = []; meta = {}; why = {}; t0 = time.time(); n = 0
 def no(k): why[k] = why.get(k, 0) + 1
