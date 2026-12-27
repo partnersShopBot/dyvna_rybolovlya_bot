@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Оценка результатов gen.py: вид (BioCLIP) и зрячая модель (Qwen3-VL-8B). Наружу — числа и слова."""
-import base64, io, json, math, os, subprocess, sys, time, urllib.request, torch, open_clip
+import base64, io, json, math, os, re, subprocess, sys, time, urllib.request, torch, open_clip
 from PIL import Image
 from qa1_common import LAT, OTHER
 key = sys.argv[1]; J = json.load(open("o/jobs.json")); G = (118, 134, 130)
