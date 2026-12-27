@@ -29,7 +29,7 @@ for r in rows:
         good = []
         for s, b in fb:
             L = max(b[2] - b[0], b[3] - b[1]); Lo = L * r["w"] / W
-            if s < .3 or Lo < 700 or ar_(b) > .93 * W * H and len(fb) > 1: continue
+            if s < .3 or Lo < 640 or ar_(b) > .93 * W * H and len(fb) > 1: continue
             if b[0] < 3 or b[1] < 3 or b[2] > W - 3 or b[3] > H - 3: continue                      # край кадра
             if any(inter(b, o) > .35 * min(ar_(b), ar_(o)) and ar_(o) < .85 * ar_(b) for _, o in fb if o is not b): continue   # внутри рамки ещё одна рыба
             if any(inter(b, o) > .6 * ar_(o) or inter(b, o) > .5 * ar_(b) for hs, o in hb if hs > .4): continue
@@ -40,7 +40,7 @@ for r in rows:
             if L < 1000 and r["w"] > 3840:                                                          # рыба мелкая, но оригинал большой
                 bb = get(r["thumb"].replace("/500px-", "/3840px-"))
                 if bb: I = ImageOps.exif_transpose(Image.open(io.BytesIO(bb))).convert("RGB"); kk = I.size[0] / W; use = r["thumb"].replace("/500px-", "/3840px-")
-            if L * kk < 720: no("мелкая"); continue
+            if L * kk < 640: no("мелкая"); continue
             m = .10 * L; hard = False; c = [max(0, b[0] - m) / W, max(0, b[1] - m) / H, min(W, b[2] + m) / W, min(H, b[3] + m) / H]; c = [round(v, 4) for v in c]; w_, h_ = I.size; C = I.crop((round(c[0] * w_), round(c[1] * h_), round(c[2] * w_), round(c[3] * h_)))
             C1 = C.copy(); C1.thumbnail((1280, 1280)); A = seg("isnet", C1); a = A > 128; B = seg("biref", C1); bb = B > 128; hard = iou(a, bb) < .955; info = (r["title"][5:60], round(iou(a, bb), 3))
             if hard: A = B

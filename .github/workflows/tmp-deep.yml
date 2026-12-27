@@ -1,32 +1,30 @@
-name: Временно — свободные фото по названиям на разных языках
+name: Временно — свободные снимки рыб из GBIF, отчёт текстом
 on:
   push:
     branches: [tmp-deep]
 permissions:
   contents: read
-  actions: read
 jobs:
   pick:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        key: [wels_catfish, zander, asp, salmon, barbel, vimba, volga_pikeperch, weatherfish, sabrefish, eel]
+        key: [zander, wels_catfish, asp, salmon, eel, crucian, ide, weatherfish, barbel, bitterling, white_bream, bream, silver_crucian, perch, northern_pike, roach, tench, rudd, common_carp, ruffe, gudgeon, chub, burbot, sturgeon, round_goby, grayling, bleak, pumpkinseed, vimba, volga_pikeperch, sabrefish, grass_carp]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v5
-        with: { name: top, path: top, run-id: 51985454965, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v5
-        with: { name: free, path: free, run-id: 52144214535, github-token: '${{ github.token }}' }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy scipy onnxruntime
-      - run: python3 free2.py ${{ matrix.key }}
-      - env: { LIMIT3: '120' }
+      - run: python3 free3.py ${{ matrix.key }}
+      - if: env.FOUND != '0'
+        env: { LIMIT3: '110' }
         run: echo '{}' > done.json; echo '{}' > taken3.json; python3 qa4.py ${{ matrix.key }}
-      - run: python3 qa2q.py ${{ matrix.key }}
+      - if: env.FOUND != '0'
+        run: python3 qa2q.py ${{ matrix.key }}
       - name: Описание вырезок словами
+        if: env.FOUND != '0'
         continue-on-error: true
-        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '24' }
-        run: python3 vlm3.py ${{ matrix.key }} cuts:9
+        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '26' }
+        run: python3 vlm3.py ${{ matrix.key }} cuts:a
