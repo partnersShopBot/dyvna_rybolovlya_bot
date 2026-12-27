@@ -1,13 +1,13 @@
-name: Временно — свободные снимки в GBIF, отчёт текстом
+name: Временно — отдаёт ли сайт свободный снимок, отчёт текстом
 on:
   push:
     branches: [tmp-qa]
 permissions:
   contents: read
 jobs:
-  gbif:
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - run: python3 gbif.py
+      - run: pip install -q pillow && python3 probe.py
