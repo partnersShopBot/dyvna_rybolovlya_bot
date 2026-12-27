@@ -1608,6 +1608,7 @@ def fish_picture(plan, art=False):
     eyes = [tuple((p.get("eye") or (.93, .42))[:2]) for p in used]
     for i, p in enumerate(used):
         if not art and photo_id(p) in USED_FISH: cuts[i], eyes[i] = scene.vary(cuts[i], eyes[i], rng); say("снимок уже выходил — рыба в другом повороте и тоне:", p["f"][:60])
+    if layout == "school": cuts += [scene.vary(c, (.93, .42), rng)[0] for c in cuts[:3] for _ in range(2)]                    # в стае рыбы похожи, но не одинаковы
     eye = eyes[0]; img = scene.build(bg, cuts, layout, rng, eye, bottom=low)
     if see(img, "Is a fish clearly visible in this picture?").startswith("no"):                          # рыба потерялась в темноте или мути — нужна сцена посветлее
         say("рыбу плохо видно, беру светлую сцену"); prompt = SCENE_HEAD + random.choice(WATER["open"]) + "." + SCENE_TAIL

@@ -1,21 +1,18 @@
-name: Временно — снимки во второй раз выглядят иначе, проверка вида, отчёт текстом
+name: Временно — готовые картинки из повторных снимков, отчёт текстом
 on:
   push:
     branches: [tmp-run]
 permissions:
   contents: read
 jobs:
-  vary:
+  final:
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: { part: [0, 1, 2, 3, 4, 5] }
+      matrix: { part: [0, 1, 2, 3, 4] }
     steps:
       - uses: actions/checkout@v5
-      - run: python3 varycheck.py ${{ matrix.part }} 6
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12' }
-      - run: pip install -q pillow
+      - run: python3 finalcheck.py ${{ matrix.part }} 5
       - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 varylook.py
+        run: python3 finallook.py
