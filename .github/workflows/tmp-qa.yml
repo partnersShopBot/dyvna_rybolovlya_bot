@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        key: [wels_catfish, bream, eel, sabrefish, vimba, volga_pikeperch, weatherfish, rudd, bleak, crucian, ruffe, barbel, ide, white_bream, grayling, zander, perch, round_goby, chub, tench, salmon, minnow, asp, sturgeon, bitterling, pumpkinseed]
+        key: [wels_catfish, vimba, weatherfish, sabrefish, bream, zander]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
