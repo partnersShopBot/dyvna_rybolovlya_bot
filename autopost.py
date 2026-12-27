@@ -1496,24 +1496,22 @@ def fish_cut(p):
 
 # Свободного фото вида нет — рыбу рисует модель, но не по словам, а по точному цветному рисунку этого вида из старых определителей (общественное достояние).
 # Форма нарисованной рыбы сверяется с образцом: тело, плавники и усы должны остаться на своих местах. Не вышло за три попытки — на картинке сам рисунок.
-ART_CHAIN = (("@cf/black-forest-labs/flux-2-klein-4b", 2),)
+ART_CHAIN = (("@cf/black-forest-labs/flux-2-klein-4b", 3),)
 ART_SIZE = (1024, 768)
-ART_LEAD = ("The attached pictures show one painted fish, a {name}: the whole fish, then close-ups of its front half and its rear half. Make a real photograph of this same live fish, the whole fish seen from the side in the water. "
-            "Keep exactly the same body outline and proportions, the same head, mouth, eye and colours, and the same number, shape, length and position of every fin.{look} Real wet living fish, natural skin with fine detail, soft daylight from above. "
-            "No paper, no ink lines, no brush strokes, no text. Only this one fish in plain empty hazy green water.")
+ART_LEAD = ("Turn the painted fish in the attached picture into a real photograph of the same live {name}, seen from the side in the water. Keep exactly the same body outline, proportions, head, mouth, eye and colours, "
+            "and the same number, shape, size and position of all fins{marks}. Real wet living fish, fine natural skin detail, soft daylight from above. No paper, no ink lines, no brush strokes, no text. "
+            "Only this one whole fish in plain empty hazy green water.")
 def mask_like(a, b):
     """Насколько совпадают силуэты двух вырезок (0–1): обе растянуты на одну рамку."""
     from PIL import Image; import numpy as np
     x, y = (np.asarray(c.getchannel("A").resize((400, 160), Image.BILINEAR)) > 127 for c in (a, b)); k = (a.size[0] / a.size[1]) / (b.size[0] / b.size[1])
     return float((x & y).sum() / max(1, (x | y).sum())) * min(k, 1 / k)
 def revive(cut, art):
-    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, look — приметы вида}."""
+    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить}. Один образец точнее трёх: проверено 27.12.2026."""
     from PIL import Image
-    scene, model = fish_tools(); w, h = cut.size; big = Image.new("RGB", (round(w * 1.1), round(max(h * 1.2, w * .82))), (104, 128, 118)); big.paste(cut, ((big.size[0] - w) // 2, (big.size[1] - h) // 2), cut); files = {}
-    x0, y0, side = (big.size[0] - w) // 2, (big.size[1] - h) // 2, max(h * 1.1, w * .5)                    # образцы для модели: меньше 512×512, больше она не принимает
-    for i, box in enumerate(((0, 0, *big.size), (x0 + w - side, y0 + h / 2 - side * .38, x0 + w, y0 + h / 2 + side * .38), (x0, y0 + h / 2 - side * .38, x0 + side, y0 + h / 2 + side * .38))):
-        v = big.crop(tuple(round(t) for t in box)); v.thumbnail((508, 508), Image.LANCZOS); b = io.BytesIO(); v.save(b, "JPEG", quality=95); files[f"input_image_{i}"] = (f"fish{i}.jpg", b.getvalue(), "image/jpeg")
-    prompt = ART_LEAD.format(name=art["name"], look=" It has " + art["look"] + "." if art.get("look") else ""); best = None
+    scene, model = fish_tools(); w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
+    bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
+    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
     for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
@@ -1686,18 +1684,24 @@ def fish_words(plan, text):
             if first: break
             raise
         first = first or img
-        try:
-            from PIL import Image
-            if not see(Image.open(io.BytesIO(img)), q).startswith("no"): return img, p
-        except ImportError: return img, p
+        try: from PIL import Image; bad = see(Image.open(io.BytesIO(img)), q).startswith("no")
+        except Exception as e: bad = False; say("проверить картинку не удалось:", str(e)[:120])
+        if not bad: return img, p
         say("рыба вышла неудачно, рисую ещё раз")
     return first, p
+
+FEW_PHOTOS = 4
+def art_turn(photos, arts):
+    """Свободных фото вида мало — через раз рыбу рисует модель по точному рисунку, чтобы одни и те же фото не мелькали."""
+    if not arts or not 0 < len(photos) < FEW_PHOTOS: return False
+    mine = {photo_id(p): bool(p.get("art")) for p in photos + arts}; return next((not mine[i] for i in reversed(USED_FISH) if i in mine), False)
 
 def fish_any(plan, text, problems):
     """Картинка с рыбой есть у каждого поста о рыбе: (картинка, описание, источник) или None, если не ответила ни одна модель.
     Свободное фото вида → сом по проверенному описанию → точный рисунок вида, оживлённый моделью → описание вида словами."""
     en = plan[0]; photos, arts = fish_photos(en), fish_photos(en, True)
     ways = [("fish", lambda: fish_picture(plan))] * bool(photos) + [("fish-words", lambda: fish_words(plan, text))] * (en == "wels catfish") + [("fish-art", lambda: fish_picture(plan, True))] * bool(arts) + [("fish-words", lambda: fish_words(plan, text))] * (en != "wels catfish")
+    if art_turn(photos, arts): ways.insert(0, ways.pop([w[0] for w in ways].index("fish-art")))
     for src, way in ways:
         try: fish_tools(); img, p = way(); return img, p, src
         except Exception as e: TAKEN.clear(); problems.append(f"{FISH_NOTES[1] if src == 'fish' else 'рыба по описанию' if src == 'fish-words' else 'рыба по рисунку'}: {why(e)}")
