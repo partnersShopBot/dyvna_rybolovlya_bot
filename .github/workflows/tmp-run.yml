@@ -1,4 +1,4 @@
-name: Временно — чехоня кодом бота на Cloudflare по точным рисункам, без Telegram, отчёт текстом
+name: Временно — последняя проверка main, пост о чехони без Telegram, отчёт текстом
 on:
   push:
     branches: [tmp-run]
@@ -6,25 +6,19 @@ permissions:
   contents: read
   actions: read
 jobs:
-  cf:
+  last:
     runs-on: ubuntu-latest
-    timeout-minutes: 170
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { i: 3, k: 0 }
-          - { i: 1, k: 0.78 }
-          - { i: 0, k: 0.78 }
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - name: Рисуем (в Telegram ничего не уходит)
+      - uses: actions/checkout@v5
+        with: { ref: main, path: bot }
+      - run: git -C bot log --oneline -1
+      - name: Пост целиком (в Telegram ничего не уходит, его ключей здесь нет)
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: pip install -q --break-system-packages pillow; python3 gen7.py ${{ matrix.i }} ${{ matrix.k }} 2 240
-      - uses: actions/upload-artifact@v4
-        with: { name: 'cg-${{ matrix.i }}', path: 'o/x?.png', retention-days: 3 }
+        run: python3 last.py
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
