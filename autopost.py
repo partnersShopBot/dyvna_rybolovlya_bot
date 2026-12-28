@@ -1511,9 +1511,11 @@ def mask_like(a, b):
     x, y = (np.asarray(c.getchannel("A").resize((400, 160), Image.BILINEAR)) > 127 for c in (a, b)); k = (a.size[0] / a.size[1]) / (b.size[0] / b.size[1])
     return float((x & y).sum() / max(1, (x | y).sum())) * min(k, 1 / k)
 def revive(cut, art):
-    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить}. Один образец точнее трёх: проверено 27.12.2026."""
+    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить, k — поправка высоты тела}. Один образец точнее трёх: проверено 27.12.2026."""
     from PIL import Image
-    scene, model = fish_tools(); w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
+    scene, model = fish_tools()
+    if art.get("k"): cut = cut.resize((cut.size[0], round(cut.size[1] * art["k"])), Image.LANCZOS)            # на некоторых старых рисунках рыба заметно выше настоящей: k возвращает верные пропорции (по 11 настоящим снимкам)
+    w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
     bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
     prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
     for m, tries in ART_CHAIN:
