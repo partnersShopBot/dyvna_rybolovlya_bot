@@ -1,4 +1,4 @@
-name: Временно — чехоня, голова без двойного глаза, без Cloudflare и Telegram, отчёт текстом
+name: Временно — чехоня кодом бота на Cloudflare по точным рисункам, без Telegram, отчёт текстом
 on:
   push:
     branches: [tmp-run]
@@ -6,18 +6,25 @@ permissions:
   contents: read
   actions: read
 jobs:
-  head:
+  cf:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 170
     strategy:
       fail-fast: false
       matrix:
-        t: [A, B, C]
+        include:
+          - { i: 3, k: 0 }
+          - { i: 1, k: 0.78 }
+          - { i: 0, k: 0.78 }
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
-        with: { path: cf, pattern: 'cf-*', run-id: 52391795598, github-token: '${{ github.token }}' }
-      - run: pip install -q --break-system-packages pillow; python3 headtest.py ${{ matrix.t }}
+      - name: Рисуем (в Telegram ничего не уходит)
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: pip install -q --break-system-packages pillow; python3 gen7.py ${{ matrix.i }} ${{ matrix.k }} 2 240
+      - uses: actions/upload-artifact@v4
+        with: { name: 'cg-${{ matrix.i }}', path: 'o/x?.png', retention-days: 3 }
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
