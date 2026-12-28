@@ -1,0 +1,29 @@
+name: Временно — проверка того, что лежит в main (без сообщений и без лимита)
+on:
+  push:
+    branches: [tmp-qa]
+permissions:
+  contents: read
+jobs:
+  main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: main }
+      - run: git log --oneline -1
+      - name: Проверка настроек (сообщений нет, ключи Cloudflare не передаются)
+        continue-on-error: true
+        run: python3 autopost.py check
+      - name: Рисунки марены и берша кодом бота
+        run: |
+          python3 - <<'P'
+          import json, autopost as A
+          D = json.load(open("fish.json"))
+          for k in ("common barbel", "volga pikeperch"):
+              for p in D[k]:
+                  A.restart_clock(); q = dict(p); art = q.pop("art"); c = A.fish_cut(q); print("РИСУНОК✓", k, p["f"][:50], c.size, art.get("k"), "| образец модели:", A.ART_LEAD.format(name=art["name"], marks=", " + art["marks"])[:160])
+          P
