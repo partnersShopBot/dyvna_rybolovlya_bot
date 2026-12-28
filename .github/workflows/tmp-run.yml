@@ -13,26 +13,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { key: barbel, i: 3, s: 11, v: a, k: 0.85 }
-          - { key: barbel, i: 3, s: 22, v: a, k: 0.85 }
-          - { key: barbel, i: 3, s: 33, v: a, k: 0.85 }
-          - { key: barbel, i: 3, s: 11, v: d, k: 0.85 }
-          - { key: barbel, i: 3, s: 22, v: d, k: 0.85 }
-          - { key: barbel, i: 3, s: 33, v: d, k: 0.85 }
-          - { key: barbel, i: 3, s: 11, v: c, k: 0.85 }
-          - { key: barbel, i: 3, s: 22, v: c, k: 0.85 }
-          - { key: barbel, i: 3, s: 11, v: a, k: 0.75 }
-          - { key: barbel, i: 3, s: 22, v: a, k: 0.75 }
-          - { key: barbel, i: 3, s: 11, v: d, k: 0.75 }
-          - { key: barbel, i: 3, s: 22, v: d, k: 0.75 }
-          - { key: barbel, i: 0, s: 11, v: a, k: 0.88 }
-          - { key: barbel, i: 0, s: 22, v: a, k: 0.88 }
-          - { key: barbel, i: 0, s: 33, v: a, k: 0.88 }
-          - { key: barbel, i: 0, s: 11, v: d, k: 0.88 }
-          - { key: barbel, i: 0, s: 22, v: d, k: 0.88 }
-          - { key: barbel, i: 0, s: 33, v: d, k: 0.88 }
-          - { key: barbel, i: 1, s: 11, v: a, k: 0.78 }
-          - { key: barbel, i: 1, s: 11, v: d, k: 0.78 }
+          - { key: sabrefish, i: 0, s: 11, v: a, k: 1 }
+          - { key: sabrefish, i: 0, s: 22, v: a, k: 1 }
+          - { key: sabrefish, i: 0, s: 33, v: a, k: 1 }
+          - { key: sabrefish, i: 0, s: 11, v: d, k: 1 }
+          - { key: sabrefish, i: 0, s: 22, v: d, k: 1 }
+          - { key: sabrefish, i: 0, s: 33, v: d, k: 1 }
+          - { key: sabrefish, i: 0, s: 44, v: d, k: 1 }
+          - { key: sabrefish, i: 0, s: 55, v: d, k: 1 }
+          - { key: sabrefish, i: 0, s: 66, v: d, k: 1 }
+          - { key: crucian, i: 0, s: 11, v: a, k: 1 }
+          - { key: crucian, i: 0, s: 22, v: a, k: 1 }
+          - { key: crucian, i: 0, s: 11, v: d, k: 1 }
+          - { key: crucian, i: 0, s: 22, v: d, k: 1 }
+          - { key: crucian, i: 0, s: 33, v: d, k: 1 }
+          - { key: ide, i: 0, s: 11, v: a, k: 1 }
+          - { key: ide, i: 0, s: 22, v: a, k: 1 }
+          - { key: ide, i: 0, s: 11, v: d, k: 1 }
+          - { key: ide, i: 0, s: 22, v: d, k: 1 }
+          - { key: ide, i: 0, s: 33, v: d, k: 1 }
     steps:
       - uses: actions/checkout@v5
       - env: { GH_TOKEN: '${{ github.token }}' }
@@ -42,7 +41,7 @@ jobs:
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
-        with: { name: proto, path: proto, run-id: 52303737511, github-token: '${{ github.token }}' }
+        with: { name: proto, path: proto, run-id: 52347590079, github-token: '${{ github.token }}' }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow numpy
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: python3 look4.py ${{ matrix.key }}
