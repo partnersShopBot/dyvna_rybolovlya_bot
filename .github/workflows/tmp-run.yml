@@ -1,22 +1,48 @@
-name: Временно — рисование без Cloudflare на сервере GitHub, проба скорости
+name: Временно — марена и берш по точным рисункам, без Cloudflare, отчёт текстом
 on:
   push:
     branches: [tmp-run]
 permissions:
   contents: read
+  actions: read
 jobs:
-  speed:
+  draw:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { q: 'Q4_0', w: 768, h: 448 }
-          - { q: 'Q8_0', w: 768, h: 448 }
+          - { key: barbel, i: 0, s: 11, v: a }
+          - { key: barbel, i: 0, s: 22, v: a }
+          - { key: barbel, i: 1, s: 11, v: a }
+          - { key: barbel, i: 1, s: 22, v: a }
+          - { key: barbel, i: 2, s: 11, v: a }
+          - { key: barbel, i: 2, s: 22, v: a }
+          - { key: barbel, i: 3, s: 11, v: a }
+          - { key: barbel, i: 3, s: 22, v: a }
+          - { key: barbel, i: 0, s: 33, v: b }
+          - { key: barbel, i: 1, s: 33, v: b }
+          - { key: barbel, i: 2, s: 33, v: b }
+          - { key: barbel, i: 3, s: 33, v: b }
+          - { key: volga_pikeperch, i: 0, s: 11, v: a }
+          - { key: volga_pikeperch, i: 0, s: 22, v: a }
+          - { key: volga_pikeperch, i: 0, s: 33, v: a }
+          - { key: volga_pikeperch, i: 0, s: 11, v: b }
+          - { key: volga_pikeperch, i: 0, s: 22, v: b }
+          - { key: volga_pikeperch, i: 0, s: 33, v: b }
+          - { key: volga_pikeperch, i: 0, s: 44, v: b }
+          - { key: volga_pikeperch, i: 0, s: 55, v: b }
     steps:
       - uses: actions/checkout@v5
-      - run: lscpu | grep -E "Model name|^CPU\(s\)|avx512" | cut -c1-120; free -g | head -2; df -h / | tail -1
-      - env: { GH_TOKEN: '${{ github.token }}', QUANT: '${{ matrix.q }}' }
+      - env: { GH_TOKEN: '${{ github.token }}' }
         run: python3 cpu_get.py
-      - run: pip install -q --break-system-packages pillow; python3 cpu_try.py ${{ matrix.w }} ${{ matrix.h }}
+      - name: Рисуем на процессоре (ключей и Telegram нет)
+        run: pip install -q --break-system-packages pillow; python3 cpu_gen.py ${{ matrix.key }} ${{ matrix.i }} ${{ matrix.s }} ${{ matrix.v }}
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v5
+        with: { name: proto, path: proto, run-id: 52303737511, github-token: '${{ github.token }}' }
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow numpy
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: python3 look4.py ${{ matrix.key }}
