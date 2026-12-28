@@ -8,14 +8,14 @@ permissions:
 jobs:
   cf:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:
         include:
           - { key: barbel, n: 6, cap: 700, m: klein }
           - { key: volga_pikeperch, n: 4, cap: 470, m: klein }
-          - { key: sabrefish, n: 1, cap: 1530, m: dev }
+          - { key: sabrefish, n: 6, cap: 700, m: klein }
     steps:
       - uses: actions/checkout@v5
       - name: Рисуем (в Telegram ничего не уходит)

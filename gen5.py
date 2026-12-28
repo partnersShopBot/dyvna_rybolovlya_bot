@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Проверка на Cloudflare, как у бота: старый точный рисунок → фото рыбы (FLUX.2 klein 4B, ≈111 нейронов). Без Telegram. Наружу — числа. gen5.py <вид> <сколько> <предел нейронов>"""
-import io, json, os, sys
+import io, json, os, sys, time
 import autopost as A
-key, N, CAP = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]); os.makedirs("o", exist_ok=True); say = lambda *a: print(*a, flush=True); scene, model = A.fish_tools(); from PIL import Image
+T0 = time.time(); WAIT = 80; key, N, CAP = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]); os.makedirs("o", exist_ok=True); say = lambda *a: print(*a, flush=True); scene, model = A.fish_tools(); from PIL import Image
 spent = lambda: round(sum(float(x) for _, x in A.SPENT if str(x).replace(".", "").isdigit())); P = json.load(open("final5.json"))[key]; jobs = []; en = {"barbel": "common barbel", "volga_pikeperch": "volga pikeperch", "crucian": "crucian carp"}.get(key, key)
 cuts = {}; DEV = len(sys.argv) > 4 and sys.argv[4] == "dev"; A.ART_CHAIN = (("@cf/black-forest-labs/flux-2-dev" if DEV else A.ART_CHAIN[0][0], 1),); fc = A.fish_cut
 if DEV:                                                                                  # основная модель по тому же образцу: 1024×512, 16 шагов ≈ 1 500 нейронов
@@ -13,8 +13,14 @@ for n in range(N):
     if spent() + (1520 if DEV else 115) > CAP: say("предел"); break
     p = P[n % len(P)]; raw = dict(p); art = raw.pop("art"); A.restart_clock(); A.FAILED.clear()
     if p["f"] not in cuts: cuts[p["f"]] = fc(raw)
-    got = []; op = A.paint; A.paint = lambda *a, **k: got.append(op(*a, **k)) or got[-1]; new = A.revive(cuts[p["f"]], art); A.paint = op
+    got = []; op = A.paint; A.paint = lambda *a, **k: got.append(op(*a, **k)) or got[-1]
+    while True:                                                                          # лимит ещё занят: отказ ничего не стоит, ждём и пробуем снова
+        A.restart_clock(); A.FAILED.clear(); new = A.revive(cuts[p["f"]], art)
+        if got or time.time() - T0 > WAIT * 60: break
+        say("жду лимит", time.strftime("%H:%M:%S", time.gmtime())); time.sleep(120)
+    A.paint = op
     if not got: say("НЕ НАРИСОВАНО", key, n); continue
+    say("время", time.strftime("%H:%M:%S", time.gmtime()))
     c, q = scene.cut_fish(Image.open(io.BytesIO(got[-1])).convert("RGB"), model(""), "R", 0); c.save(f"o/x{n}.png"); jobs.append(f"x{n}"); say("НАРИСОВАНО", key, n, "|", p["f"][:44], "| взята" if new.size == c.size else "| не взята", c.size, "длина к высоте", round(c.size[0] / c.size[1], 2), "| нейронов", spent())
     if n < 3:
         A.fish_cut = lambda q, c=c: c; A.photo_queue = lambda *a, **k: [raw]; keep = {k: os.environ.pop(k, None) for k in ("CF_ACCOUNT_ID", "CF_API_TOKEN")}      # готовая картинка в простой воде: лимит не тратится
