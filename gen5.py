@@ -4,9 +4,13 @@ import io, json, os, sys
 import autopost as A
 key, N, CAP = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]); os.makedirs("o", exist_ok=True); say = lambda *a: print(*a, flush=True); scene, model = A.fish_tools(); from PIL import Image
 spent = lambda: round(sum(float(x) for _, x in A.SPENT if str(x).replace(".", "").isdigit())); P = json.load(open("final5.json"))[key]; jobs = []; en = {"barbel": "common barbel", "volga_pikeperch": "volga pikeperch", "crucian": "crucian carp"}.get(key, key)
-cuts = {}; A.ART_CHAIN = ((A.ART_CHAIN[0][0], 1),); fc = A.fish_cut
+cuts = {}; DEV = len(sys.argv) > 4 and sys.argv[4] == "dev"; A.ART_CHAIN = (("@cf/black-forest-labs/flux-2-dev" if DEV else A.ART_CHAIN[0][0], 1),); fc = A.fish_cut
+if DEV:                                                                                  # основная модель по тому же образцу: 1024×512, 16 шагов ≈ 1 500 нейронов
+    A.ART_SIZE = (1024, 512); ip = A.image_params
+    def dev(m, prompt, size=None): d = ip(m, prompt, size); d.update(steps=16) if "flux-2-dev" in m else None; return d
+    A.image_params = dev
 for n in range(N):
-    if spent() + 115 > CAP: say("предел"); break
+    if spent() + (1520 if DEV else 115) > CAP: say("предел"); break
     p = P[n % len(P)]; raw = dict(p); art = raw.pop("art"); A.restart_clock(); A.FAILED.clear()
     if p["f"] not in cuts: cuts[p["f"]] = fc(raw)
     got = []; op = A.paint; A.paint = lambda *a, **k: got.append(op(*a, **k)) or got[-1]; new = A.revive(cuts[p["f"]], art); A.paint = op
