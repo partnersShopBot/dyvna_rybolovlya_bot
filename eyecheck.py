@@ -16,6 +16,12 @@ def det(c, thr=.15):
         if d < .12 and all(abs(x - q[0]) + abs(y - q[1]) > .012 for q in out): out.append((round(x, 3), round(y, 3), round(d, 3), round(s, 2)))
     return out[:4]
 raw = dict(json.load(open("arts4.json"))["sabrefish"][3]); raw.pop("art"); A.restart_clock(); ref = A.fish_cut(raw); print("ГЛАЗ рисунка", det(ref), "по списку", raw["eye"], ref.size, flush=True)
-for f in sorted(glob.glob("cf/cf-?/x?.png")):
-    c = Image.open(f).convert("RGBA"); F = S.fit(c, ref); e = det(F); r = det(ref.resize((F.size[0], round(F.size[0] * ref.size[1] / ref.size[0])), Image.LANCZOS)); n = f.split("cf-")[1][:4]
-    print("ГЛАЗ", n, "у модели", e[:1], "у рисунка", r[:1], "сдвиг, доли длины", (round(e[0][0] - r[0][0], 3), round(e[0][1] - r[0][1], 3)) if e and r else None, "| в готовой .5", det(S.refine(c, ref, .5)), "| .65", det(S.refine(c, ref, .65)), flush=True)
+from eyefind import find
+bad = 0
+for f in sorted(glob.glob("cf/cf-?/x?.png") + glob.glob("cf/base-*/x.png")):
+    c = Image.open(f).convert("RGBA"); F = S.fit(c, ref); e = det(F); q = find(F, .88, .985); H = F.size[1] / F.size[0]; n = f.split("cf/")[1]
+    d = [round(q[0] - e[0][0], 3), round(q[1] * H - e[0][1], 3)] if e else None; bad += bool(d and max(map(abs, d)) > .012)
+    print("ГЛАЗ", n, "сеть", e[:2], "| мой поиск", (round(q[0], 3), round(q[1] * H, 3), round(q[2], 3)), "| расхождение", d, flush=True)
+print("ГЛАЗ расхождений больше .012:", bad)
+for i in (0, 1, 3):
+    raw = dict(json.load(open("arts4.json"))["sabrefish"][i]); raw.pop("art"); A.restart_clock(); r = A.fish_cut(raw); q = find(r, .88, .985); print("ГЛАЗ рисунок", i, "сеть", det(r)[:1], "| мой поиск", (round(q[0], 3), round(q[1] * r.size[1] / r.size[0], 3), round(q[2], 3)), flush=True)
