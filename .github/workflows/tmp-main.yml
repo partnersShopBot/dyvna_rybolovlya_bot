@@ -1,21 +1,30 @@
-name: Временно — не двоится ли глаз у чехони, без Telegram, отчёт текстом
+name: Временно — проверка того, что лежит в main (без сообщений и без лимита)
 on:
   push:
     branches: [tmp-qa]
 permissions:
   contents: read
-  actions: read
 jobs:
-  eye:
+  main:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
-        with: { path: cf, pattern: 'cf-*', run-id: 52391795598, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v5
-        with: { path: cf, pattern: 'base-*', run-id: 52379774013, github-token: '${{ github.token }}' }
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12' }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q "transformers<5" pillow numpy scipy onnxruntime
-      - run: python3 eyecheck.py
+        with: { ref: main }
+      - run: git log --oneline -1
+      - name: Проверка настроек (сообщений нет, ключи Cloudflare не передаются)
+        continue-on-error: true
+        run: python3 autopost.py check
+      - name: Рисунки чехони, марены и берша кодом бота, без рисующей модели
+        run: |
+          python3 - <<'P'
+          import json, autopost as A
+          D = json.load(open("fish.json"))
+          for k in ("sabrefish", "common barbel", "volga pikeperch", "ide", "rudd", "crucian carp"):
+              for p in D[k]:
+                  if not p.get("art"): continue
+                  A.restart_clock(); c = A.fish_cut(p); print("РИСУНОК✓", k, p["f"][:50], c.size, {q: v for q, v in p["art"].items() if q in ("k", "fit")})
+          P
