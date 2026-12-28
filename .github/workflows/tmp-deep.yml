@@ -1,30 +1,33 @@
-name: Временно — свободные снимки редких рыб и музейных экспонатов, отчёт текстом
+name: Временно — эталоны настоящих рыб для сравнения, только числа
 on:
   push:
     branches: [tmp-deep]
 permissions:
   contents: read
 jobs:
-  pick:
+  vec:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        key: [barbel, volga_pikeperch, vimba, weatherfish, zander, asp, salmon, eel, sturgeon, crucian, ide, wels_catfish, sabrefish, bream]
+      matrix: { part: [0, 1, 2, 3, 4, 5] }
     steps:
       - uses: actions/checkout@v5
+      - run: python3 proto.py cut ${{ matrix.part }} 6
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy scipy onnxruntime
-      - run: python3 free4.py ${{ matrix.key }}
-      - if: env.FOUND != '0'
-        env: { LIMIT3: '110', RELAX: '2' }
-        run: echo '{}' > done.json; echo '{}' > taken3.json; python3 qa4.py ${{ matrix.key }}
-      - if: env.FOUND != '0'
-        run: python3 qa2q.py ${{ matrix.key }}
-      - name: Описание вырезок словами
-        if: env.FOUND != '0'
-        continue-on-error: true
-        env: { GH_TOKEN: '${{ github.token }}', VLM_N: '26' }
-        run: python3 vlm3.py ${{ matrix.key }} cuts:c
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow numpy
+      - run: python3 proto.py embed ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'vec-${{ matrix.part }}', path: vec, retention-days: 7 }
+  join:
+    needs: vec
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { path: vec }
+      - run: pip install -q --break-system-packages numpy && python3 proto.py join
+      - uses: actions/upload-artifact@v4
+        with: { name: proto, path: all, retention-days: 7 }
