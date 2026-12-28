@@ -13,42 +13,32 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { key: barbel, i: 0, s: 11, v: d }
-          - { key: barbel, i: 0, s: 22, v: d }
-          - { key: barbel, i: 0, s: 33, v: d }
-          - { key: barbel, i: 0, s: 44, v: d }
-          - { key: barbel, i: 0, s: 55, v: d }
-          - { key: barbel, i: 0, s: 66, v: d }
-          - { key: barbel, i: 0, s: 77, v: d }
-          - { key: barbel, i: 0, s: 88, v: d }
-          - { key: barbel, i: 0, s: 11, v: e }
-          - { key: barbel, i: 0, s: 22, v: e }
-          - { key: barbel, i: 0, s: 33, v: e }
-          - { key: barbel, i: 0, s: 44, v: e }
-          - { key: barbel, i: 0, s: 55, v: e }
-          - { key: barbel, i: 0, s: 66, v: e }
+          - { key: barbel, i: 3, s: 11, v: a, k: 0.85 }
+          - { key: barbel, i: 3, s: 22, v: a, k: 0.85 }
+          - { key: barbel, i: 3, s: 33, v: a, k: 0.85 }
+          - { key: barbel, i: 3, s: 11, v: d, k: 0.85 }
+          - { key: barbel, i: 3, s: 22, v: d, k: 0.85 }
+          - { key: barbel, i: 3, s: 33, v: d, k: 0.85 }
+          - { key: barbel, i: 3, s: 11, v: c, k: 0.85 }
+          - { key: barbel, i: 3, s: 22, v: c, k: 0.85 }
+          - { key: barbel, i: 3, s: 11, v: a, k: 0.75 }
+          - { key: barbel, i: 3, s: 22, v: a, k: 0.75 }
+          - { key: barbel, i: 3, s: 11, v: d, k: 0.75 }
+          - { key: barbel, i: 3, s: 22, v: d, k: 0.75 }
+          - { key: barbel, i: 0, s: 11, v: a, k: 0.88 }
+          - { key: barbel, i: 0, s: 22, v: a, k: 0.88 }
+          - { key: barbel, i: 0, s: 33, v: a, k: 0.88 }
+          - { key: barbel, i: 0, s: 11, v: d, k: 0.88 }
+          - { key: barbel, i: 0, s: 22, v: d, k: 0.88 }
+          - { key: barbel, i: 0, s: 33, v: d, k: 0.88 }
+          - { key: barbel, i: 1, s: 11, v: a, k: 0.78 }
+          - { key: barbel, i: 1, s: 11, v: d, k: 0.78 }
     steps:
       - uses: actions/checkout@v5
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: python3 cpu_get.py
       - name: Рисуем на процессоре (ключей и Telegram нет)
-        run: pip install -q --break-system-packages pillow; python3 cpu_gen.py ${{ matrix.key }} ${{ matrix.i }} ${{ matrix.s }} ${{ matrix.v }}
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v5
-        with: { name: proto, path: proto, run-id: 52303737511, github-token: '${{ github.token }}' }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow numpy
-      - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 look4.py ${{ matrix.key }}
-  base:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix: { key: [barbel, zander, perch] }
-    steps:
-      - uses: actions/checkout@v5
-      - run: python3 base.py ${{ matrix.key }} 6
+        run: pip install -q --break-system-packages pillow; python3 cpu_gen.py ${{ matrix.key }} ${{ matrix.i }} ${{ matrix.s }} ${{ matrix.v }} ${{ matrix.k }}
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
