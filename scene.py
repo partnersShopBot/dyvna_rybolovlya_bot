@@ -113,17 +113,43 @@ def vary(cut, eye, rng, tone=.85, spots=.7, shape=.7):
     te = float(np.interp(eye[0], x, t)); return out, (te, .5 + (eye[1] - .5) * float(np.interp(te, t, k)))
 
 
+def _spine(a, n=400):
+    """Линии спины и брюха без плавников: по n столбцам, в долях высоты вырезки. Плавники торчат наружу — точки снаружи плавной линии отбрасываются, и линия проводится заново."""
+    m = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).resize((n, 400), Image.BILINEAR)) > 127; x = np.linspace(-1, 1, n); c = np.arange(n); out = []
+    for v, side in ((m.argmax(0), 1), (400 - m[::-1].argmax(0), -1)):
+        v = v / 400.; ok = (m.sum(0) > 6) & (c > .17 * n) & (c < .985 * n)
+        for lim in (.06, .035, .02, .014, .012, .012): p = np.polynomial.Polynomial.fit(x[ok], v[ok], 6, domain=[-1, 1]); ok &= (p(x) - v) * side < lim
+        out.append(p(x)[np.clip(c, .17 * n, .985 * n).astype(int)])           # у хвоста и на кончике морды — как рядом
+    return out
+
+
+def fit(new, ref, limit=.14):
+    """Картинка модели плавно подгоняется по высоте под линию спины и брюха точного рисунка. Чешуя, свет и плавники остаются как были."""
+    w = new.size[0]; h = round(w * ref.size[1] / ref.size[0]); d = np.asarray(new.resize((w, h), Image.LANCZOS), np.float32) / 255; ra = np.asarray(ref.getchannel("A").resize((w, h), Image.LANCZOS), np.float32) / 255
+    (tn, bn), (tr, br) = _spine(d[..., 3]), _spine(ra); n = len(tn); dt, db = np.clip(tr - tn, -limit, limit), np.clip(br - bn, -limit, limit); mid = (dt + db) / 2; t = np.clip((np.arange(n) / n - .05) / .15, 0, 1); dt, db = mid + (dt - mid) * t, mid + (db - mid) * t
+    tn, bn, dt, db = (np.interp(np.linspace(0, n - 1, w), np.arange(n), v).astype(np.float32) * h for v in (tn, bn, dt, db)); pad = round(.16 * h) + 2; H = h + 2 * pad
+    lay = np.pad(np.concatenate([d[..., :3] * d[..., 3:], d[..., 3:]], -1), ((pad, pad), (0, 0), (0, 0))); y = np.arange(H, dtype=np.float32)[:, None] - pad; T, B = (tn + dt)[None], (bn + db)[None]
+    src = np.where(y < T, y - dt[None], np.where(y > B, y - db[None], tn[None] + np.clip((y - T) / np.maximum(B - T, 4), 0, 1) * (bn - tn)[None])) + pad; y0 = np.clip(np.floor(src).astype(int), 0, H - 2); f = np.clip(src - y0, 0, 1)[..., None]; x = np.arange(w)[None]
+    o = lay[y0, x] * (1 - f) + lay[y0 + 1, x] * f; A = o[..., 3:]; c = Image.fromarray(np.concatenate([np.clip(o[..., :3] / np.maximum(A, 1e-3), 0, 1) * 255, A * 255], -1).round().astype(np.uint8), "RGBA")
+    return c.crop(c.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
+
+
 def merge(new, ref, r=.022, keep=.9, skin=.7, chroma=.5):
-    """Рыба, которую модель нарисовала по образцу, и сам образец — в одну: свет, цвет и фактура кожи — с картинки модели, форма, голова, плавники и боковая линия — точно с образца.
-    Нужно там, где модель уводит редкий вид в похожий. Берутся только крупные пятна света, поэтому чужой глаз и чужие плавники не просвечивают."""
+    """Свет, цвет и фактура кожи — с картинки модели; форма, голова, плавники и боковая линия — точно с образца. С картинки модели берутся только крупные пятна света, поэтому чужой глаз и чужие плавники не просвечивают."""
     w = max(new.size[0], min(ref.size[0], 1300)); h = round(w * ref.size[1] / ref.size[0]); p, d = (np.asarray(x.resize((w, h), Image.LANCZOS), np.float32) / 255 for x in (ref, new)); pa, da = p[..., 3], d[..., 3]; pc, dc = p[..., :3], d[..., :3]
     g = pc @ LUM; q = max(2, round(w / 470)); mg = _box(g, q); vg = _box(g * g, q) - mg * mg; a = _box(vg / (vg + .035 ** 2), q); pc = np.stack([a * pc[..., i] + (1 - a) * _box(pc[..., i], q) for i in range(3)], -1)      # штрихи и зерно печати уходят, края остаются
     even = lambda c, m, x: blur(c * m[..., None], x) / np.maximum(blur(m, x), 1e-3)[..., None]; R = r * w
-    k = np.clip(blur(da, R) * 2.5 - .25, 0, 1)[..., None]; base = even(dc, da, R) * k + even(dc, da, 4 * R) * (1 - k)      # свет и цвет модели; где у неё рыбы нет — от ближайших мест
+    k = np.clip(blur(da, R) * 2.5 - .25, 0, 1)[..., None]; base = even(dc, da, R) * k + even(dc, da, 4 * R) * (1 - k)      # где у модели рыбы нет — цвет ближайших мест
     pb = even(pc, pa, R); lp, lb = pc @ LUM, pb @ LUM; det = .3 * np.tanh((lp - lb) / .3); col = (pc - lp[..., None]) - (pb - lb[..., None])
     ld = dc @ LUM; near = lambda x: blur(ld * da, x) / np.maximum(blur(da, x), 1e-3); fine = np.clip(ld - near(2.2), -.045, .045) * (blur(da, 3) > .98) * np.clip(1 - 7 * blur(np.abs(det), 3), 0, 1) * np.clip(1.6 - 14 * blur(np.abs(ld - near(7)), 5), 0, 1)
     out = np.clip(base + keep * det[..., None] + chroma * col + skin * fine[..., None], 0, 1)
     return Image.fromarray(np.dstack([out * 255, pa * 255]).round().astype(np.uint8), "RGBA")
+
+
+def refine(new, ref, k=.5):
+    """Редкий вид модель уводит в похожий (чехоню — в уклейку). Поправка по точному рисунку вида: сначала линия спины и брюха, потом доля k деталей рисунка — рот, глаз, жабры, боковая линия, плавники. Проверено 28–29.12.2026."""
+    f = fit(new, ref); m = np.asarray(merge(f, ref).resize(f.size, Image.LANCZOS), np.float32); d = np.asarray(f, np.float32); a = blur((m[..., 3] > 250).astype(np.float32), 3)[..., None] * k
+    return Image.fromarray(np.concatenate([d[..., :3] * (1 - a) + m[..., :3] * a, d[..., 3:]], -1).round().astype(np.uint8), "RGBA")
 
 
 def _warp(cut, size, cx, cy, width, angle, flip, bend):
