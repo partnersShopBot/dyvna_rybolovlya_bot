@@ -1,29 +1,30 @@
-name: Временно — свободные снимки, до которых не дошло, отчёт текстом
+name: Временно — свободные снимки редких рыб и музейных экспонатов, отчёт текстом
 on:
   push:
     branches: [tmp-deep]
 permissions:
   contents: read
-  actions: read
 jobs:
   pick:
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        key: [zander, wels_catfish, asp, eel, salmon, bream, crucian, sturgeon, ide, weatherfish, barbel, bitterling, white_bream]
+        key: [barbel, volga_pikeperch, vimba, weatherfish, zander, asp, salmon, eel, sturgeon, crucian, ide, wels_catfish, sabrefish, bream]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v5
-        with: { name: free, path: free, run-id: 52144214535, github-token: '${{ github.token }}' }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch "transformers<5" pillow numpy scipy onnxruntime
-      - env: { LIMIT3: '150', RELAX: '1' }
-        run: mkdir -p top; cp free/index.json top/index.json; echo '{}' > done.json; echo '{}' > taken3.json; python3 qa4.py ${{ matrix.key }}
-      - run: python3 qa2q.py ${{ matrix.key }}
+      - run: python3 free4.py ${{ matrix.key }}
+      - if: env.FOUND != '0'
+        env: { LIMIT3: '110', RELAX: '2' }
+        run: echo '{}' > done.json; echo '{}' > taken3.json; python3 qa4.py ${{ matrix.key }}
+      - if: env.FOUND != '0'
+        run: python3 qa2q.py ${{ matrix.key }}
       - name: Описание вырезок словами
+        if: env.FOUND != '0'
         continue-on-error: true
         env: { GH_TOKEN: '${{ github.token }}', VLM_N: '26' }
-        run: python3 vlm3.py ${{ matrix.key }} cuts:b
+        run: python3 vlm3.py ${{ matrix.key }} cuts:c
