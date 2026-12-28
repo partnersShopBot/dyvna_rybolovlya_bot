@@ -1,4 +1,4 @@
-name: Временно — марена, берш и чехоня на Cloudflare, как у бота, отчёт текстом
+name: Временно — марена и берш по точным рисункам, без Cloudflare, отчёт текстом
 on:
   push:
     branches: [tmp-run]
@@ -6,22 +6,35 @@ permissions:
   contents: read
   actions: read
 jobs:
-  cf:
+  draw:
     runs-on: ubuntu-latest
-    timeout-minutes: 130
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { key: sabrefish, n: 6, cap: 700, m: klein, z: 768x576 }
-          - { key: sabrefish, n: 3, cap: 340, m: klein, z: 640x480 }
+          - { key: sabrefish, i: 4, s: 11, v: h, k: 1 }
+          - { key: sabrefish, i: 4, s: 22, v: h, k: 1 }
+          - { key: sabrefish, i: 4, s: 44, v: h, k: 1 }
+          - { key: sabrefish, i: 4, s: 55, v: h, k: 1 }
+          - { key: sabrefish, i: 4, s: 11, v: h, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 22, v: h, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 44, v: h, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 55, v: h, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 11, v: i, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 22, v: i, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 44, v: i, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 55, v: i, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 11, v: m, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 22, v: m, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 44, v: m, k: 1.14 }
+          - { key: sabrefish, i: 4, s: 55, v: m, k: 1.14 }
     steps:
       - uses: actions/checkout@v5
-      - name: Рисуем (в Telegram ничего не уходит)
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: pip install -q --break-system-packages pillow; python3 gen5.py ${{ matrix.key }} ${{ matrix.n }} ${{ matrix.cap }} ${{ matrix.m }} ${{ matrix.z }}
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: python3 cpu_get.py
+      - name: Рисуем на процессоре (ключей и Telegram нет)
+        run: pip install -q --break-system-packages pillow; python3 cpu_gen.py ${{ matrix.key }} ${{ matrix.i }} ${{ matrix.s }} ${{ matrix.v }} ${{ matrix.k }}
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
