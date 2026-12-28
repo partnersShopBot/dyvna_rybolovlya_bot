@@ -1496,7 +1496,7 @@ def fish_cut(p):
     if p.get("c"): im = im.crop(tuple(round(v * im.size[i % 2]) for i, v in enumerate(p["c"])))          # на снимке не одна рыба — берём только нужную
     cut, q = scene.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0)); a = p.get("a", q["area"]); _FISH["last"] = q
     if q["share"] < .97 or q["edge"] > .012 or abs(q["area"] - a) > .12 * a + .01 or cut.size[0] < 600: raise ApiError(200, f"вырезка не прошла проверку: {q}, было {a}")
-    return revive(cut, p["art"]) if p.get("art") else cut
+    return revive(cut, p["art"], p.get("eye")) if p.get("art") else cut
 
 # Свободного фото вида нет — рыбу рисует модель, но не по словам, а по точному цветному рисунку этого вида из старых определителей (общественное достояние).
 # Форма нарисованной рыбы сверяется с образцом: тело, плавники и усы должны остаться на своих местах. Не вышло за три попытки — на картинке сам рисунок.
@@ -1510,14 +1510,14 @@ def mask_like(a, b):
     from PIL import Image; import numpy as np
     x, y = (np.asarray(c.getchannel("A").resize((400, 160), Image.BILINEAR)) > 127 for c in (a, b)); k = (a.size[0] / a.size[1]) / (b.size[0] / b.size[1])
     return float((x & y).sum() / max(1, (x | y).sum())) * min(k, 1 / k)
-def revive(cut, art):
-    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить, k — поправка высоты тела}. Один образец точнее трёх: проверено 27.12.2026."""
+def revive(cut, art, eye=None):
+    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить, k — поправка высоты тела, fit — доля деталей рисунка, которую надо вернуть: модель уводит этот вид в похожий}. Один образец точнее трёх: проверено 27.12.2026."""
     from PIL import Image
     scene, model = fish_tools()
     if art.get("k"): cut = cut.resize((cut.size[0], round(cut.size[1] * art["k"])), Image.LANCZOS)            # на некоторых старых рисунках рыба заметно выше настоящей: k возвращает верные пропорции (по 11 настоящим снимкам)
     w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
     bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
-    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
+    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None; done = lambda c: scene.refine(c, cut, art["fit"], (eye or (.945,))[0] - .1) if art.get("fit") else c
     for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
@@ -1528,10 +1528,10 @@ def revive(cut, art):
                 if getattr(e, "status", 0) not in (0, 200, 400): FAILED.add(m)
                 continue
             say(f"рыба по образцу: силуэт совпал на {like:.2f}, {q}")
-            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < .8: continue
+            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < (.55 if art.get("fit") else .8): continue
             if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = best or new; continue
-            return new
-    return best or cut
+            return done(new)
+    return done(best) if best else cut
 
 def fish_plan(text, key=None, fish=None):
     """(вид рыбы, макет, сцена, описание сцены) для поста или вопроса; None — рыба на картинке не нужна. key и fish — для викторины (там они заданы явно)."""
