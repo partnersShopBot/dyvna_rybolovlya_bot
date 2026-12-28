@@ -1,15 +1,28 @@
-name: Временно — где у рыбы спина, отчёт текстом
+name: Временно — проверка того, что лежит в main (без сообщений и без лимита)
 on:
   push:
     branches: [tmp-run]
 permissions:
   contents: read
 jobs:
-  rare:
+  main:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
     steps:
       - uses: actions/checkout@v5
-      - run: python3 updown.py
-      - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 updownlook.py
+        with: { ref: main }
+      - run: git log --oneline -1
+      - name: Проверка настроек (сообщений нет, ключи Cloudflare не передаются)
+        continue-on-error: true
+        run: python3 autopost.py check
+      - name: Новые снимки кодом бота
+        run: |
+          python3 - <<'P'
+          import json, autopost as A
+          D = json.load(open("fish.json"))
+          for k in ("weatherfish", "vimba"):
+              for p in D[k]: A.restart_clock(); c = A.fish_cut(p); print("СНИМОК✓", k, p["f"][:60], c.size)
+          P
