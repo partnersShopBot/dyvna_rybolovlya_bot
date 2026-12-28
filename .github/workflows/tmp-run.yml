@@ -1,4 +1,4 @@
-name: Временно — редкие рыбы по настоящему снимку, отчёт текстом
+name: Временно — где у рыбы спина, отчёт текстом
 on:
   push:
     branches: [tmp-run]
@@ -10,6 +10,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - run: python3 rare.py
+      - run: python3 updown.py
       - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 rarelook.py
+        run: python3 updownlook.py
