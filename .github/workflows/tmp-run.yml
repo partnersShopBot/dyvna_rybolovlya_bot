@@ -1,4 +1,4 @@
-name: Временно — чехоня, мягкие детали и второй проход, без Cloudflare и Telegram, отчёт текстом
+name: Временно — чехоня, подгонка под линию спины и брюха, без Cloudflare и Telegram, отчёт текстом
 on:
   push:
     branches: [tmp-run]
@@ -6,53 +6,23 @@ permissions:
   contents: read
   actions: read
 jobs:
-  soft:
+  fit:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
+          - { i: 0, k: 0.78, b: '0-22-f' }
           - { i: 0, k: 0.78, b: '0-44-f' }
+          - { i: 0, k: 0.78, b: '0-55-f' }
           - { i: 1, k: 0.78, b: '1-44-f' }
+          - { i: 1, k: 0.78, b: '4-44-i' }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with: { path: draw, pattern: 'base-*', run-id: 52379774013, github-token: '${{ github.token }}' }
-      - run: pip install -q --break-system-packages pillow; python3 soft.py ${{ matrix.i }} ${{ matrix.k }} ${{ matrix.b }}
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v5
-        with: { name: proto, path: proto, run-id: 52347590079, github-token: '${{ github.token }}' }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q open_clip_torch pillow numpy
-      - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 look4.py sabrefish
-  second:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { i: 1, k: 0.78, b: '1-44-f', s: 22, v: n }
-          - { i: 1, k: 0.78, b: '1-44-f', s: 44, v: n }
-          - { i: 1, k: 0.78, b: '1-44-f', s: 55, v: n }
-          - { i: 1, k: 0.78, b: '1-44-f', s: 22, v: o }
-          - { i: 1, k: 0.78, b: '1-44-f', s: 44, v: o }
-          - { i: 1, k: 0.78, b: '1-44-f', s: 55, v: o }
-          - { i: 0, k: 0.78, b: '0-44-f', s: 22, v: n }
-          - { i: 0, k: 0.78, b: '0-44-f', s: 44, v: n }
-          - { i: 0, k: 0.78, b: '0-44-f', s: 55, v: n }
-          - { i: 0, k: 0.78, b: '0-44-f', s: 22, v: o }
-          - { i: 0, k: 0.78, b: '0-44-f', s: 44, v: o }
-          - { i: 0, k: 0.78, b: '0-44-f', s: 55, v: o }
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
-        with: { path: draw, pattern: 'base-*', run-id: 52379774013, github-token: '${{ github.token }}' }
-      - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 cpu_get.py
-      - run: pip install -q --break-system-packages pillow; python3 cpu_gen2.py ${{ matrix.i }} ${{ matrix.k }} ${{ matrix.b }} ${{ matrix.s }} ${{ matrix.v }}
+      - run: pip install -q --break-system-packages pillow; python3 fittest.py ${{ matrix.i }} ${{ matrix.k }} ${{ matrix.b }}
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
