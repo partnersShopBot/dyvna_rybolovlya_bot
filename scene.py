@@ -113,6 +113,19 @@ def vary(cut, eye, rng, tone=.85, spots=.7, shape=.7):
     te = float(np.interp(eye[0], x, t)); return out, (te, .5 + (eye[1] - .5) * float(np.interp(te, t, k)))
 
 
+def merge(new, ref, r=.022, keep=.9, skin=.7, chroma=.5):
+    """Рыба, которую модель нарисовала по образцу, и сам образец — в одну: свет, цвет и фактура кожи — с картинки модели, форма, голова, плавники и боковая линия — точно с образца.
+    Нужно там, где модель уводит редкий вид в похожий. Берутся только крупные пятна света, поэтому чужой глаз и чужие плавники не просвечивают."""
+    w = max(new.size[0], min(ref.size[0], 1300)); h = round(w * ref.size[1] / ref.size[0]); p, d = (np.asarray(x.resize((w, h), Image.LANCZOS), np.float32) / 255 for x in (ref, new)); pa, da = p[..., 3], d[..., 3]; pc, dc = p[..., :3], d[..., :3]
+    g = pc @ LUM; q = max(2, round(w / 470)); mg = _box(g, q); vg = _box(g * g, q) - mg * mg; a = _box(vg / (vg + .035 ** 2), q); pc = np.stack([a * pc[..., i] + (1 - a) * _box(pc[..., i], q) for i in range(3)], -1)      # штрихи и зерно печати уходят, края остаются
+    even = lambda c, m, x: blur(c * m[..., None], x) / np.maximum(blur(m, x), 1e-3)[..., None]; R = r * w
+    k = np.clip(blur(da, R) * 2.5 - .25, 0, 1)[..., None]; base = even(dc, da, R) * k + even(dc, da, 4 * R) * (1 - k)      # свет и цвет модели; где у неё рыбы нет — от ближайших мест
+    pb = even(pc, pa, R); lp, lb = pc @ LUM, pb @ LUM; det = .3 * np.tanh((lp - lb) / .3); col = (pc - lp[..., None]) - (pb - lb[..., None])
+    ld = dc @ LUM; near = lambda x: blur(ld * da, x) / np.maximum(blur(da, x), 1e-3); fine = np.clip(ld - near(2.2), -.045, .045) * (blur(da, 3) > .98) * np.clip(1 - 7 * blur(np.abs(det), 3), 0, 1) * np.clip(1.6 - 14 * blur(np.abs(ld - near(7)), 5), 0, 1)
+    out = np.clip(base + keep * det[..., None] + chroma * col + skin * fine[..., None], 0, 1)
+    return Image.fromarray(np.dstack([out * 255, pa * 255]).round().astype(np.uint8), "RGBA")
+
+
 def _warp(cut, size, cx, cy, width, angle, flip, bend):
     """(цвет, умноженный на прозрачность; прозрачность) рыбы на холсте size, в линейном свете."""
     W, H = size; w0, h0 = cut.size; k = width / w0

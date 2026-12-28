@@ -1,4 +1,4 @@
-name: Временно — чехоня, слияние с точным рисунком, без Cloudflare и Telegram, отчёт текстом
+name: Временно — чехоня, слияние кодом бота, без Cloudflare и Telegram, отчёт текстом
 on:
   push:
     branches: [tmp-run]
@@ -6,45 +6,23 @@ permissions:
   contents: read
   actions: read
 jobs:
-  draw:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { i: 0, s: 22, v: f, k: 0.78 }
-          - { i: 0, s: 44, v: f, k: 0.78 }
-          - { i: 0, s: 55, v: f, k: 0.78 }
-          - { i: 1, s: 44, v: f, k: 0.78 }
-          - { i: 4, s: 11, v: i, k: 1.14 }
-          - { i: 4, s: 44, v: i, k: 1.14 }
-          - { i: 4, s: 55, v: i, k: 1.14 }
-    steps:
-      - uses: actions/checkout@v5
-      - env: { GH_TOKEN: '${{ github.token }}' }
-        run: python3 cpu_get.py
-      - run: pip install -q --break-system-packages pillow; python3 cpu_gen.py sabrefish ${{ matrix.i }} ${{ matrix.s }} ${{ matrix.v }} ${{ matrix.k }}
-      - uses: actions/upload-artifact@v4
-        with: { name: 'base-${{ matrix.i }}-${{ matrix.s }}-${{ matrix.v }}', path: 'o/*.png', retention-days: 3 }
   judge:
-    needs: draw
-    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { who: P, b: '0-22-f,0-44-f' }
-          - { who: P, b: '0-55-f,1-44-f' }
-          - { who: V, b: '4-11-i,4-44-i' }
-          - { who: V, b: '0-44-f,4-55-i' }
+          - { i: 0, k: 0.78, b: '0-44-f,1-44-f,4-44-i' }
+          - { i: 1, k: 0.78, b: '0-44-f,1-44-f,4-44-i' }
+          - { i: 3, k: 1, b: '0-44-f,1-44-f,4-44-i' }
+          - { i: 4, k: 1.14, b: '0-44-f,1-44-f,4-44-i' }
+          - { i: 4, k: 1, b: '0-44-f,1-44-f,4-44-i' }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
-        with: { path: draw, pattern: 'base-*' }
-      - run: pip install -q --break-system-packages pillow; python3 fusetest.py ${{ matrix.who }} ${{ matrix.b }}
+        with: { path: draw, pattern: 'base-*', run-id: 52379774013, github-token: '${{ github.token }}' }
+      - run: pip install -q --break-system-packages pillow; ls draw; python3 merge2.py ${{ matrix.i }} ${{ matrix.k }} ${{ matrix.b }}
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
