@@ -17,7 +17,7 @@ jobs:
           - { key: barbel, k: '0.88,0.78,0.85,0.8' }
     steps:
       - uses: actions/checkout@v5
-      - run: python3 direct.py ${{ matrix.key }} ${{ matrix.k }}
+      - run: pip install -q --break-system-packages pillow; python3 direct.py ${{ matrix.key }} ${{ matrix.k }}
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
