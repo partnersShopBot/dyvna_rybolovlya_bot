@@ -1,28 +1,22 @@
-name: Временно — проверка того, что лежит в main (без сообщений и без лимита)
+name: Временно — рисование без Cloudflare на сервере GitHub, проба скорости
 on:
   push:
     branches: [tmp-run]
 permissions:
   contents: read
 jobs:
-  main:
+  speed:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-      CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { q: 'Q4_0', w: 768, h: 448 }
+          - { q: 'Q8_0', w: 768, h: 448 }
     steps:
       - uses: actions/checkout@v5
-        with: { ref: main }
-      - run: git log --oneline -1
-      - name: Проверка настроек (сообщений нет, ключи Cloudflare не передаются)
-        continue-on-error: true
-        run: python3 autopost.py check
-      - name: Новые снимки кодом бота
-        run: |
-          python3 - <<'P'
-          import json, autopost as A
-          D = json.load(open("fish.json"))
-          for k in ("weatherfish", "vimba"):
-              for p in D[k]: A.restart_clock(); c = A.fish_cut(p); print("СНИМОК✓", k, p["f"][:60], c.size)
-          P
+      - run: lscpu | grep -E "Model name|^CPU\(s\)|avx512" | cut -c1-120; free -g | head -2; df -h / | tail -1
+      - env: { GH_TOKEN: '${{ github.token }}', QUANT: '${{ matrix.q }}' }
+        run: python3 cpu_get.py
+      - run: pip install -q --break-system-packages pillow; python3 cpu_try.py ${{ matrix.w }} ${{ matrix.h }}
