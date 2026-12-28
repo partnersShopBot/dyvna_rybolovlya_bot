@@ -13,25 +13,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { key: sabrefish, i: 0, s: 11, v: a, k: 1 }
-          - { key: sabrefish, i: 0, s: 22, v: a, k: 1 }
-          - { key: sabrefish, i: 0, s: 33, v: a, k: 1 }
-          - { key: sabrefish, i: 0, s: 11, v: d, k: 1 }
-          - { key: sabrefish, i: 0, s: 22, v: d, k: 1 }
-          - { key: sabrefish, i: 0, s: 33, v: d, k: 1 }
-          - { key: sabrefish, i: 0, s: 44, v: d, k: 1 }
-          - { key: sabrefish, i: 0, s: 55, v: d, k: 1 }
-          - { key: sabrefish, i: 0, s: 66, v: d, k: 1 }
-          - { key: crucian, i: 0, s: 11, v: a, k: 1 }
-          - { key: crucian, i: 0, s: 22, v: a, k: 1 }
-          - { key: crucian, i: 0, s: 11, v: d, k: 1 }
-          - { key: crucian, i: 0, s: 22, v: d, k: 1 }
-          - { key: crucian, i: 0, s: 33, v: d, k: 1 }
-          - { key: ide, i: 0, s: 11, v: a, k: 1 }
-          - { key: ide, i: 0, s: 22, v: a, k: 1 }
-          - { key: ide, i: 0, s: 11, v: d, k: 1 }
-          - { key: ide, i: 0, s: 22, v: d, k: 1 }
-          - { key: ide, i: 0, s: 33, v: d, k: 1 }
+          - { key: sabrefish, i: 0, s: 11, v: d, k: 0.78 }
+          - { key: sabrefish, i: 0, s: 22, v: d, k: 0.78 }
+          - { key: sabrefish, i: 0, s: 44, v: d, k: 0.78 }
+          - { key: sabrefish, i: 0, s: 22, v: a, k: 0.78 }
+          - { key: sabrefish, i: 1, s: 11, v: d, k: 0.78 }
+          - { key: sabrefish, i: 1, s: 22, v: d, k: 0.78 }
+          - { key: sabrefish, i: 1, s: 44, v: d, k: 0.78 }
+          - { key: sabrefish, i: 1, s: 22, v: a, k: 0.78 }
+          - { key: sabrefish, i: 2, s: 11, v: d, k: 0.74 }
+          - { key: sabrefish, i: 2, s: 22, v: d, k: 0.74 }
+          - { key: sabrefish, i: 2, s: 44, v: d, k: 0.74 }
+          - { key: sabrefish, i: 2, s: 22, v: a, k: 0.74 }
+          - { key: sabrefish, i: 3, s: 11, v: d, k: 1 }
+          - { key: sabrefish, i: 3, s: 22, v: d, k: 1 }
+          - { key: sabrefish, i: 3, s: 44, v: d, k: 1 }
+          - { key: sabrefish, i: 3, s: 22, v: a, k: 1 }
+          - { key: sabrefish, i: 0, s: 11, v: d, k: 0.7 }
+          - { key: sabrefish, i: 0, s: 33, v: d, k: 0.7 }
+          - { key: sabrefish, i: 2, s: 11, v: d, k: 0.66 }
+          - { key: sabrefish, i: 2, s: 33, v: d, k: 0.66 }
     steps:
       - uses: actions/checkout@v5
       - env: { GH_TOKEN: '${{ github.token }}' }
