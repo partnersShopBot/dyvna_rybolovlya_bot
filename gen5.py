@@ -24,6 +24,7 @@ for n in range(N):
     A.paint = op
     if not got: say("НЕ НАРИСОВАНО", key, n); continue
     say("время", time.strftime("%H:%M:%S", time.gmtime()))
+    mark = Image.open(io.BytesIO(got[-1])).convert("RGB").resize((6, 4), Image.BOX).tobytes(); say("ОТПЕЧАТОК", key, SEED[0], p["f"][:20], mark.hex())
     c, q = scene.cut_fish(Image.open(io.BytesIO(got[-1])).convert("RGB"), model(""), "R", 0); c.save(f"o/x{n}.png"); jobs.append(f"x{n}"); say("НАРИСОВАНО", key, n, "зерно", SEED[0], "|", p["f"][:44], "| взята" if new.size == c.size else "| не взята", c.size, "длина к высоте", round(c.size[0] / c.size[1], 2), "| нейронов", spent())
     if n == 0 and key != "sabrefish":                                                     # то же зерно ещё раз: совпадёт ли рисунок
         import numpy as np; one = got[-1]; got2 = []; op = A.paint; A.paint = lambda *a, **k: got2.append(op(*a, **k)) or got2[-1]; A.restart_clock(); A.revive(cuts[p["f"]], art); A.paint = op
