@@ -13,26 +13,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { key: barbel, i: 0, s: 11, v: a }
-          - { key: barbel, i: 0, s: 22, v: a }
-          - { key: barbel, i: 1, s: 11, v: a }
-          - { key: barbel, i: 1, s: 22, v: a }
-          - { key: barbel, i: 2, s: 11, v: a }
-          - { key: barbel, i: 2, s: 22, v: a }
-          - { key: barbel, i: 3, s: 11, v: a }
-          - { key: barbel, i: 3, s: 22, v: a }
-          - { key: barbel, i: 0, s: 33, v: b }
-          - { key: barbel, i: 1, s: 33, v: b }
-          - { key: barbel, i: 2, s: 33, v: b }
-          - { key: barbel, i: 3, s: 33, v: b }
-          - { key: volga_pikeperch, i: 0, s: 11, v: a }
-          - { key: volga_pikeperch, i: 0, s: 22, v: a }
-          - { key: volga_pikeperch, i: 0, s: 33, v: a }
-          - { key: volga_pikeperch, i: 0, s: 11, v: b }
-          - { key: volga_pikeperch, i: 0, s: 22, v: b }
-          - { key: volga_pikeperch, i: 0, s: 33, v: b }
-          - { key: volga_pikeperch, i: 0, s: 44, v: b }
-          - { key: volga_pikeperch, i: 0, s: 55, v: b }
+          - { key: barbel, i: 0, s: 11, v: c }
+          - { key: barbel, i: 0, s: 22, v: c }
+          - { key: barbel, i: 0, s: 33, v: c }
+          - { key: barbel, i: 0, s: 44, v: c }
+          - { key: barbel, i: 0, s: 55, v: c }
+          - { key: barbel, i: 0, s: 44, v: b }
+          - { key: barbel, i: 0, s: 55, v: b }
+          - { key: barbel, i: 0, s: 66, v: c }
+          - { key: barbel, i: 0, s: 77, v: c }
+          - { key: barbel, i: 0, s: 88, v: c }
+          - { key: volga_pikeperch, i: 0, s: 11, v: c }
+          - { key: volga_pikeperch, i: 0, s: 22, v: c }
+          - { key: volga_pikeperch, i: 0, s: 33, v: c }
+          - { key: volga_pikeperch, i: 0, s: 44, v: c }
+          - { key: volga_pikeperch, i: 0, s: 55, v: c }
     steps:
       - uses: actions/checkout@v5
       - env: { GH_TOKEN: '${{ github.token }}' }
