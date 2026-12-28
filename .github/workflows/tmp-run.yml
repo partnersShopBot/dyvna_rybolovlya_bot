@@ -1,4 +1,4 @@
-name: Временно — чехоня на Cloudflare по фото, подгонка формы, без Telegram, отчёт текстом
+name: Временно — чехоня, сколько деталей рисунка примешивать, без Cloudflare и Telegram, отчёт текстом
 on:
   push:
     branches: [tmp-run]
@@ -6,25 +6,18 @@ permissions:
   contents: read
   actions: read
 jobs:
-  cf:
+  sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 170
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { v: i, n: 3, cap: 360, t: A }
-          - { v: i, n: 3, cap: 360, t: B }
-          - { v: m, n: 2, cap: 245, t: C }
+        t: [A, B, C]
     steps:
       - uses: actions/checkout@v5
-      - name: Рисуем (в Telegram ничего не уходит)
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: pip install -q --break-system-packages pillow; python3 gen6.py ${{ matrix.v }} ${{ matrix.n }} ${{ matrix.cap }} ${{ matrix.t }}
-      - uses: actions/upload-artifact@v4
-        with: { name: 'cf-${{ matrix.t }}', path: 'o/x?.png', retention-days: 3 }
+      - uses: actions/download-artifact@v5
+        with: { path: cf, pattern: 'cf-*', run-id: 52391795598, github-token: '${{ github.token }}' }
+      - run: pip install -q --break-system-packages pillow; python3 sweep.py ${{ matrix.t }}
       - uses: actions/setup-python@v6
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v5
