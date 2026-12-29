@@ -82,7 +82,7 @@ def fill_holes(a):
         n = bg.copy(); n[1:] |= bg[:-1]; n[:-1] |= bg[1:]; n[:, 1:] |= n[:, :-1]; n[:, :-1] |= n[:, 1:]; n &= ~m
         if (n == bg).all(): break
         bg = n
-    hole = Image.fromarray(np.uint8((~bg & ~m)[1:-1]) * 255).filter(ImageFilter.MaxFilter(5)).resize((w, h), Image.BILINEAR); return np.maximum(a, np.asarray(hole, np.float32) / 255)
+    hole = Image.fromarray(np.uint8((~bg & ~m)[1:-1, 1:-1]) * 255).filter(ImageFilter.MaxFilter(7)).resize((w, h), Image.BILINEAR); return np.asarray(hole, np.float32) / 255
 
 
 def wipe(cut, polys):
@@ -97,15 +97,15 @@ def wipe(cut, polys):
 def cut_fish(im, session, head, tilt=0., holes=False, extra=()):
     """Фото -> (вырезка RGBA: рыба горизонтально, головой вправо; числа для проверки). head — «L» или «R»: где голова на фото; tilt — наклон рыбы на фото; holes — закрыть дыры внутри рыбы; extra — что стереть."""
     im = im.convert("RGB"); a = mask_of(im, session); keep, share = main_piece(a > .5); a = a * np.clip(keep * 1.2, 0, 1)
-    H, W = a.shape; edge = float(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).mean()); area = float((a > .5).mean()); a = fill_holes(a) if holes else a
+    H, W = a.shape; edge = float(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).mean()); area = float((a > .5).mean()); fill = fill_holes(a) if holes else np.zeros_like(a)
     ys, xs = np.nonzero(a > .02)
     if len(xs) < 500: raise ValueError("рыба на фото не найдена")
     p = max(8, W // 100); x0, x1, y0, y1 = max(0, xs.min() - p), min(W, xs.max() + p), max(0, ys.min() - p), min(H, ys.max() + p)
-    rgb = np.asarray(im)[y0:y1, x0:x1].astype(np.float32); a = a[y0:y1, x0:x1]
+    rgb = np.asarray(im)[y0:y1, x0:x1].astype(np.float32); fill = fill[y0:y1, x0:x1]; a = np.maximum(a[y0:y1, x0:x1], fill)
     r = max(2, round((x1 - x0) / 320)); g = (rgb @ LUM) / 255                # кромка уточняется по самому фото (guided filter)
     mg, ma = _box(g, r), _box(a, r); va = _box(g * g, r) - mg * mg; ca = (_box(g * a, r) - mg * ma) / (va + 6e-4); cb = ma - ca * mg
     fine = np.clip(_box(ca, r) * g + _box(cb, r), 0, 1); a = np.where((a > .97) & (fine > .8), 1, np.where(a < .03, 0, fine))
-    a = np.clip((a - .16) / .74, 0, 1)                                       # срезаем тонкую полоску фона
+    a = np.maximum(np.clip((a - .16) / .74, 0, 1), fill)                     # срезаем тонкую полоску фона
     core = (np.asarray(Image.fromarray(np.uint8(a * 255)).filter(ImageFilter.MinFilter(2 * max(1, r // 2) + 1)), np.float32) / 255 > .97).astype(np.float32)
     inner = blur(rgb * core[..., None], 2.2 * r) / np.maximum(blur(core, 2.2 * r), 1e-3)[..., None]   # у края вместо цвета фона — цвет рыбы изнутри
     k = np.clip((1 - a) * 1.4, 0, 1)[..., None] * (blur(core, 2.2 * r) > .02)[..., None]
