@@ -1,7 +1,6 @@
 {
- "next_index": 14,
+ "next_index": 15,
  "posted_slots": [
-  "2026-12-17-pm",
   "2026-12-18-pm",
   "2026-12-19-pm",
   "2026-12-20-pm",
@@ -12,7 +11,8 @@
   "2026-12-25-pm",
   "2026-12-26-pm",
   "2026-12-27-pm",
-  "2026-12-28-pm"
+  "2026-12-28-pm",
+  "2026-12-29-pm"
  ],
  "log": [
   {
@@ -143,6 +143,14 @@
    "photo": true,
    "prompt_src": "llm:@cf/meta/llama-3.1-8b-instruct-fp8-fast",
    "prompt": "Open jar of glossy liquid bait dip with fishing baits in it on a wet wooden pier, close-up. Scene: A clear glass jar filled with a dark brown liquid dip, containing various fishing baits, sits on a wet wooden pier, surrounded by soft morning light, with a few droplets of water on the jar's rim, photorealistic photo, natural light, sharp focus, high detail. Light: soft light of an overcast day. Most important: jar of liquid bait dip clearly visible in the picture."
+  },
+  {
+   "n": 15,
+   "slot": "2026-12-29-pm",
+   "at": "2026-12-29T15:05:58+00:00",
+   "photo": true,
+   "prompt_src": "fish",
+   "prompt": "рыба с фото: perch, iNat 239853555; макет whole; сцена: Underwater photograph of an empty place. Dark deep river pit, faint light from above, black-blue depth, dim large stones along the lower edge. The middle of the frame is wide open empty water. Nothing alive in the frame, no people, no text, only what is described. Realistic photo taken by a diver, natural colours, soft haze in the distance."
   }
  ],
  "held": [],
@@ -153,6 +161,7 @@
   7
  ],
  "fish": [
-  1193458346
+  1193458346,
+  884311405
  ]
 }
