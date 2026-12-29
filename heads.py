@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Крупно голова каждой рыбы из списка: на месте ли рот, не срезана ли морда, чётко ли видно. Наружу — только числа и слова. heads.py <часть> <частей>"""
-import base64, io, json, math, os, subprocess, sys, time, urllib.request
+import base64, io, json, math, os, re, subprocess, sys, time, urllib.request
 for k in ("CF_ACCOUNT_ID", "CF_API_TOKEN"): os.environ.pop(k, None)
 import autopost as A
 S, model = A.fish_tools()
@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 n, N = int(sys.argv[1]), int(sys.argv[2]); D = json.load(open("fish.json", encoding="utf-8")); L = [(k, p) for k, v in D.items() for p in v]; L = L[n::N]
 src = open("vlm.py", encoding="utf-8").read(); exec(compile(src[src.index("def fetch_server"):src.index("srv = subprocess")], "v", "exec"))
+srv = subprocess")], "v", "exec"))
 if "fetch_server" in globals():
     try: fetch_server()
     except TypeError: pass
