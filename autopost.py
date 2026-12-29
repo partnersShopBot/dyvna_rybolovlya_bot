@@ -1517,7 +1517,10 @@ def revive(cut, art, eye=None):
     if art.get("k"): cut = cut.resize((cut.size[0], round(cut.size[1] * art["k"])), Image.LANCZOS)            # на некоторых старых рисунках рыба заметно выше настоящей: k возвращает верные пропорции (по 11 настоящим снимкам)
     w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
     bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
-    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None; done = lambda c: scene.refine(c, cut, art["fit"], (eye or (.945,))[0] - .1) if art.get("fit") else c
+    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
+    def done(c):
+        try: return scene.refine(c, cut, art["fit"], (eye or (.945,))[0] - .1) if art.get("fit") else c
+        except Exception as e: say("поправка по рисунку не вышла, рыба остаётся как нарисована:", str(e)[:200]); return c
     for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
