@@ -91,4 +91,4 @@ def main():
         allmeta[key] = [m for m in meta if m.get("file")]
         print(key, "файлов:", len(t), "подходят по размеру:", len(meta), "скачано:", len(allmeta[key]), flush=True)
     json.dump(allmeta, open("cand/index.json", "w"), ensure_ascii=False)
-main()
+if __name__ == "__main__": main()
