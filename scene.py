@@ -75,18 +75,59 @@ def main_piece(m):
     return np.asarray(keep, np.float32) / 255, best[0] / max(1, int(s.sum()))
 
 
-def cut_fish(im, session, head, tilt=0.):
-    """Фото -> (вырезка RGBA: рыба горизонтально, головой вправо; числа для проверки). head — «L» или «R»: где голова на фото; tilt — наклон рыбы на фото."""
+def fill_holes(a):
+    """Дыры и полупрозрачные места внутри рыбы (светлый зрачок, белое брюхо на рисунке) закрываются: всё, до чего фон не доходит от краёв кадра, — рыба."""
+    h, w = a.shape; k = max(1, max(h, w) // 480); m = np.pad(np.asarray(Image.fromarray(np.uint8(a * 255)).resize((max(1, w // k), max(1, h // k)), Image.BOX)) > 110, 1); bg = np.zeros_like(m); bg[0], bg[-1], bg[:, 0], bg[:, -1] = True, True, True, True
+    while True:
+        n = bg.copy(); n[1:] |= bg[:-1]; n[:-1] |= bg[1:]; n[:, 1:] |= n[:, :-1]; n[:, :-1] |= n[:, 1:]; n &= ~m
+        if (n == bg).all(): break
+        bg = n
+    body = Image.fromarray(np.uint8(~bg[1:-1, 1:-1]) * 255).filter(ImageFilter.MinFilter(5)).resize((w, h), Image.BILINEAR); return np.asarray(body, np.float32) / 255
+
+
+def wipe(cut, polys):
+    """Стереть с вырезки лишнее (травинку, чужой плавник): polys — многоугольники в долях ширины и высоты вырезки."""
+    from PIL import ImageDraw
+    w, h = cut.size; m = Image.new("L", (w, h), 255); d = ImageDraw.Draw(m)
+    for q in polys: d.polygon([(x * w, y * h) for x, y in q], fill=0)
+    a = np.asarray(cut.getchannel("A"), np.float32) * np.asarray(m.filter(ImageFilter.GaussianBlur(1.6)), np.float32) / 255; cut = cut.copy(); cut.putalpha(Image.fromarray(np.uint8(a)))
+    return cut.crop(cut.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
+
+
+def heal(cut, spots):
+    """Закрасить пятно (каплю, травинку, блик) кожей рядом: spots — [x, y, радиус, откуда взять по x, по y]; x и радиус — в долях ширины вырезки, y — в долях высоты."""
+    a = np.asarray(cut, np.float32).copy(); h, w = a.shape[:2]; a[..., :3] *= a[..., 3:] / 255
+    for x, y, r, dx, dy in spots:
+        X, Y, R, DX, DY = x * w, y * h, max(3., r * w), round(dx * w), round(dy * h); x0, x1, y0, y1 = max(0, int(X - R)), min(w, int(X + R) + 1), max(0, int(Y - R)), min(h, int(Y + R) + 1)
+        yy, xx = np.mgrid[y0:y1, x0:x1]; m = np.clip((R - np.hypot(xx - X, yy - Y)) / (.35 * R), 0, 1)[..., None]
+        a[y0:y1, x0:x1] = a[y0:y1, x0:x1] * (1 - m) + a[np.clip(yy + DY, 0, h - 1), np.clip(xx + DX, 0, w - 1)] * m
+    a[..., :3] = np.clip(a[..., :3] / np.maximum(a[..., 3:] / 255, 1e-3), 0, 255); return Image.fromarray(a.round().astype(np.uint8), "RGBA")
+
+
+def tone(cut, sat=1., to=None, k=0.):
+    """Цвет вырезки: sat — насыщенность (снимок под лампой аквариума бывает слишком жёлтым), to и k — на какую долю подтянуть общий оттенок к оттенку to (три числа, средняя яркость 1)."""
+    a = np.asarray(cut, np.float32); c = a[..., :3]; c = (c @ LUM)[..., None] * (1 - sat) + c * sat
+    if to is not None: c = c * (np.asarray(to, np.float32) / np.maximum(hue(cut), 1e-3)) ** k
+    return Image.fromarray(np.dstack([np.clip(c, 0, 255), a[..., 3]]).round().astype(np.uint8), "RGBA")
+
+
+def hue(cut):
+    """Общий оттенок рыбы: средний цвет, делённый на среднюю яркость."""
+    a = np.asarray(cut, np.float32); m = a[..., 3] > 200; c = a[..., :3][m].mean(0) if m.any() else np.ones(3, np.float32); return c / max(float(c @ LUM), 1e-3)
+
+
+def cut_fish(im, session, head, tilt=0., holes=False, extra=(), spots=()):
+    """Фото -> (вырезка RGBA: рыба горизонтально, головой вправо; числа для проверки). head — «L» или «R»: где голова на фото; tilt — наклон рыбы на фото; holes — закрыть дыры внутри рыбы; extra — что стереть; spots — что закрасить кожей рядом (места — на вырезке до стирания)."""
     im = im.convert("RGB"); a = mask_of(im, session); keep, share = main_piece(a > .5); a = a * np.clip(keep * 1.2, 0, 1)
-    H, W = a.shape; edge = float(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).mean()); area = float((a > .5).mean())
+    H, W = a.shape; edge = float(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).mean()); area = float((a > .5).mean()); fill = fill_holes(a) if holes else np.zeros_like(a)
     ys, xs = np.nonzero(a > .02)
     if len(xs) < 500: raise ValueError("рыба на фото не найдена")
     p = max(8, W // 100); x0, x1, y0, y1 = max(0, xs.min() - p), min(W, xs.max() + p), max(0, ys.min() - p), min(H, ys.max() + p)
-    rgb = np.asarray(im)[y0:y1, x0:x1].astype(np.float32); a = a[y0:y1, x0:x1]
+    rgb = np.asarray(im)[y0:y1, x0:x1].astype(np.float32); fill = fill[y0:y1, x0:x1]; a = np.maximum(a[y0:y1, x0:x1], fill)
     r = max(2, round((x1 - x0) / 320)); g = (rgb @ LUM) / 255                # кромка уточняется по самому фото (guided filter)
     mg, ma = _box(g, r), _box(a, r); va = _box(g * g, r) - mg * mg; ca = (_box(g * a, r) - mg * ma) / (va + 6e-4); cb = ma - ca * mg
     fine = np.clip(_box(ca, r) * g + _box(cb, r), 0, 1); a = np.where((a > .97) & (fine > .8), 1, np.where(a < .03, 0, fine))
-    a = np.clip((a - .16) / .74, 0, 1)                                       # срезаем тонкую полоску фона
+    a = np.maximum(np.clip((a - .16) / .74, 0, 1), fill)                     # срезаем тонкую полоску фона
     core = (np.asarray(Image.fromarray(np.uint8(a * 255)).filter(ImageFilter.MinFilter(2 * max(1, r // 2) + 1)), np.float32) / 255 > .97).astype(np.float32)
     inner = blur(rgb * core[..., None], 2.2 * r) / np.maximum(blur(core, 2.2 * r), 1e-3)[..., None]   # у края вместо цвета фона — цвет рыбы изнутри
     k = np.clip((1 - a) * 1.4, 0, 1)[..., None] * (blur(core, 2.2 * r) > .02)[..., None]
@@ -94,7 +135,9 @@ def cut_fish(im, session, head, tilt=0.):
     cut = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), a * 255]).astype(np.uint8), "RGBA")
     if abs(tilt) > 1.5: cut = cut.rotate(tilt, Image.BICUBIC, expand=True)
     if head == "L": cut = cut.transpose(Image.FLIP_LEFT_RIGHT)
-    return cut.crop(cut.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox()), {"share": round(share, 3), "edge": round(edge, 4), "area": round(area, 3)}
+    cut = cut.crop(cut.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
+    if spots: cut = heal(cut, spots)
+    return wipe(cut, extra) if extra else cut, {"share": round(share, 3), "edge": round(edge, 4), "area": round(area, 3)}
 
 
 # ───────────── рыба в сцене ─────────────
@@ -144,6 +187,39 @@ def merge(new, ref, r=.022, keep=.9, skin=.7, chroma=.5):
     ld = dc @ LUM; near = lambda x: blur(ld * da, x) / np.maximum(blur(da, x), 1e-3); fine = np.clip(ld - near(2.2), -.045, .045) * (blur(da, 3) > .98) * np.clip(1 - 7 * blur(np.abs(det), 3), 0, 1) * np.clip(1.6 - 14 * blur(np.abs(ld - near(7)), 5), 0, 1)
     out = np.clip(base + keep * det[..., None] + chroma * col + skin * fine[..., None], 0, 1)
     return Image.fromarray(np.dstack([out * 255, pa * 255]).round().astype(np.uint8), "RGBA")
+
+
+def no_porthole(im):
+    """Модель иногда рисует воду как в круглом иллюминаторе: углы кадра чёрные. Такая сцена обрезается до светлых углов и растягивается обратно. Обычная темнота (глубина, чёрная вода у дна) не трогается."""
+    W, H = im.size; a = np.asarray(im.convert("L").resize((160, 120), Image.BOX), np.float32) / 255
+    def dark(z):
+        x, y = round(z * 160), round(z * 120); b = a[y:120 - y, x:160 - x]; h, w = b.shape; k, m = max(3, h // 14), h // 2; n = w // 2; e = lambda r, c: float(b[r, c].mean()); t, d, l, r = slice(0, k), slice(h - k, h), slice(0, k), slice(w - k, w); mx, my = slice(n - 2 * k, n + 2 * k), slice(m - 2 * k, m + 2 * k)
+        return sum(e(p, q) < .12 and min(e(p, mx), e(my, q)) > max(.17, 2.8 * e(p, q)) for p in (t, d) for q in (l, r))      # угол чёрный, а середины обеих сторон рядом светлые
+    if dark(0) < 2: return im
+    z = next((z for z in (.04, .06, .08, .1, .12, .14, .16, .18, .2, .22) if not dark(z)), .24) + .02
+    return im.crop((round(z * W), round(z * H), round((1 - z) * W), round((1 - z) * H))).resize((W, H), Image.LANCZOS)
+
+
+def trim(new, ref):
+    """Модель любит пририсовать рыбе лишний плавничок у хвоста: на спине (он бывает только у лососёвых) или под брюхом. Небольшой выступ там, где у точного рисунка ref ничего не торчит, срезается по линии спины или брюха."""
+    n = 400; al = lambda c: np.asarray(c.getchannel("A").resize((n, 400), Image.BILINEAR)) > 127; w, h = new.size; X = np.linspace(0, n - 1, w); y = np.arange(h, dtype=np.float32)[:, None]; A = np.asarray(new.getchannel("A"), np.float32); cut = False
+    lines, base = _spine(np.asarray(new.getchannel("A"), np.float32) / 255), _spine(np.asarray(ref.getchannel("A"), np.float32) / 255); m, r = al(new), al(ref)
+    for side in (0, 1):                                                      # 0 — спина, 1 — брюхо
+        out = lambda q, line: line - q.argmax(0) / 400. if side == 0 else (400 - q[::-1].argmax(0)) / 400. - line
+        a, own = out(m, lines[side]), np.convolve(out(r, base[side]) > .02, np.ones(23), "same") > 0; bad = np.zeros(n, bool); i = round(.18 * n)
+        while i < round(.5 * n):                                             # выступ — от места, где контур отошёл от линии, до места, где вернулся
+            if a[i] > .008:
+                j = i
+                while j < n and a[j] > .008: j += 1
+                q = (j - i) // 4
+                if .018 < a[i:j].max() < .12 and j - i < .1 * n and not own[i + q:j - q].any(): bad[max(0, i - 2):j + 2] = True
+                i = j
+            i += 1
+        if not bad.any(): continue
+        line = np.interp(X, np.arange(n), lines[side]) * h; on = np.interp(X, np.arange(n), bad.astype(np.float32)) > .5; d = (y - line[None]) * (1 if side == 0 else -1)
+        A = A * np.where(on[None], np.clip(d / max(1.5, h / 200) + .5, 0, 1), 1); cut = True
+    if not cut: return new
+    c = new.copy(); c.putalpha(Image.fromarray(np.uint8(A))); return c.crop(c.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
 
 
 def refine(new, ref, k=.6, head=.845):
@@ -267,11 +343,11 @@ def build(bg, cuts, layout, rng, eye=(.93, .4), bottom=False, calm=False):
     fit = lambda w, share=.62: min(w, share * H / asp)                       # высокая рыба не должна занимать всю высоту кадра
     side = (lambda s: s if not flip else -s)                                 # знак угла: «нос вниз» не зависит от того, куда смотрит рыба
     if layout == "school":
-        n = int(rng.integers(5, 8)); items = []
+        n = int(rng.integers(5, 8)); items = []; mean = np.mean([hue(k) for k in cuts], 0); cuts = [tone(k, 1, mean, .75) for k in cuts]      # одна стая — один оттенок, хотя снимки разные
         for i in range(n): z = i / (n - 1); items.append((z, cuts[int(rng.integers(0, len(cuts)))]))
         xs = rng.permutation(n)
         for (z, k), xi in zip(items, xs):                                    # дальние — меньше, бледнее и размытее, рисуются первыми
-            w = min(W * (.20 + .34 * z), .42 * H / (k.size[1] / k.size[0])); x = W * (.12 + .76 * (xi + .5) / n) if z < 1 else W * u(.42, .58); y = H * (u(.2, .8) if z < 1 else u(.45, .6))
+            w = min(W * (.20 + .34 * z), .42 * H / (k.size[1] / k.size[0])); x = W * (.12 + .76 * (xi + .5) / n) if z < 1 else W * u(.42, .58); y = H * (u(.2, .8) if z < 1 else u(.45, .6)); x = max(x, w / 2 + .03 * W) if flip else min(x, W - w / 2 - .03 * W)      # голова не режется краем кадра
             B, _ = place(B, k, x, y, w, side(float(u(-6, 6))), flip, float(u(-.03, .03)), haze=.55 - .36 * z, light=1 + .1 * z, soft=2.6 - 2 * z)
         return finish(B, rng)
     if layout == "head":                                                     # крупно голова: рыба больше кадра, фон не в фокусе
@@ -279,9 +355,9 @@ def build(bg, cuts, layout, rng, eye=(.93, .4), bottom=False, calm=False):
         fx, fy = (W * float(u(.36, .42)) if flip else W * float(u(.58, .64))), H * float(u(.42, .5)); dx, dy = (ex - .5) * w, (ey - .5) * w * asp
         ang = side(float(u(-6, 4))); a = math.radians(ang); dx = -dx if flip else dx; cx, cy = fx - (math.cos(a) * dx + math.sin(a) * dy), fy - (-math.sin(a) * dx + math.cos(a) * dy)
         B, _ = place(B, c, cx, cy, w, ang, flip, 0, haze=.10, light=1.12, tint=.38, soft=.5); return finish(B, rng, 14)
-    if layout == "flank":                                                    # крупно бок: чешуя, боковая линия
-        B = blur(B, 6); w = max(min(W * float(u(1.25, 1.45)), 1.45 * c.size[0], 1.15 * H / asp), W * .8)
-        B, _ = place(B, c, W * .5 + side(-.06) * w, H * .5, w, side(float(u(-5, 5))), flip, 0, haze=.10, light=1.12, tint=.38, soft=.5); return finish(B, rng, 14)
+    if layout == "flank":                                                    # крупно бок: чешуя, боковая линия. Голова в кадре всегда целиком, за край уходит только хвост: глаз у самого края выглядит браком
+        B = blur(B, 6); w = min(W * float(u(1.1, 1.28)), max(1.45 * c.size[0], W * .8), .84 * H / asp); w = min(w, W * .86) if w < W * 1.09 else w; cx = max(W * float(u(.06, .09)) + w / 2, W * .5)      # хвост или уходит за край заметно, или виден целиком
+        B, _ = place(B, c, cx if flip else W - cx, H * .5, w, side(float(u(-4, 4))), flip, 0, haze=.10, light=1.12, tint=.38, soft=.5); return finish(B, rng, 14)
     if layout == "feed":                                                     # кормится у дна: нос вниз, облачко мути
         w = fit(W * float(u(.52, .62)), .55); ang = side(-float(u(20, 30))); h = w * asp; cx = W * (.5 + (-.04 if flip else .04)) + float(u(-30, 30)); cy = H * .84 - math.sin(math.radians(abs(ang))) * w / 2 - h * .12
         mx, my = snout(c, cx, cy, w, ang, flip); B, _ = place(B, c, cx, cy, w, ang, flip, bend, haze=.17, shadow=(0, H * .9, w * .4, H * .025, .3)); B = silt(B, mx, my + H * .02, W * .085, rng); return finish(B, rng)

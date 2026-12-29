@@ -1494,8 +1494,9 @@ def fish_cut(p):
         except Exception as e: errs.append(str(e)[:120]); raw = None
     if not raw: raise ApiError(0, "фото не скачалось: " + "; ".join(errs))
     if p.get("c"): im = im.crop(tuple(round(v * im.size[i % 2]) for i, v in enumerate(p["c"])))          # на снимке не одна рыба — берём только нужную
-    cut, q = scene.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0)); a = p.get("a", q["area"]); _FISH["last"] = q
-    if q["share"] < .97 or q["edge"] > .012 or abs(q["area"] - a) > .12 * a + .01 or cut.size[0] < 600: raise ApiError(200, f"вырезка не прошла проверку: {q}, было {a}")
+    cut, q = scene.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0), bool(p.get("z")), p.get("x") or (), p.get("p") or ()); a = p.get("a", q["area"]); _FISH["last"] = q
+    if q["share"] < p.get("s", .97) or q["edge"] > p.get("e", .012) or abs(q["area"] - a) > .12 * a + .01 or cut.size[0] < 600: raise ApiError(200, f"вырезка не прошла проверку: {q}, было {a}")
+    if p.get("q"): cut = scene.tone(cut, p["q"])
     return revive(cut, p["art"], p.get("eye")) if p.get("art") else cut
 
 # Свободного фото вида нет — рыбу рисует модель, но не по словам, а по точному цветному рисунку этого вида из старых определителей (общественное достояние).
@@ -1511,30 +1512,44 @@ def mask_like(a, b):
     x, y = (np.asarray(c.getchannel("A").resize((400, 160), Image.BILINEAR)) > 127 for c in (a, b)); k = (a.size[0] / a.size[1]) / (b.size[0] / b.size[1])
     return float((x & y).sum() / max(1, (x | y).sum())) * min(k, 1 / k)
 def revive(cut, art, eye=None):
-    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить, k — поправка высоты тела, fit — доля деталей рисунка, которую надо вернуть: модель уводит этот вид в похожий}. Один образец точнее трёх: проверено 27.12.2026."""
+    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить, k — поправка высоты тела, fit — доля деталей рисунка, которую надо вернуть: модель уводит этот вид в похожий,
+    bw — рисунок чёрно-белый: сам по себе на картинку он не годится, ask — вопрос зрячей модели: та ли рыба вышла}. Один образец точнее трёх: проверено 27.12.2026."""
     from PIL import Image
     scene, model = fish_tools()
     if art.get("k"): cut = cut.resize((cut.size[0], round(cut.size[1] * art["k"])), Image.LANCZOS)            # на некоторых старых рисунках рыба заметно выше настоящей: k возвращает верные пропорции (по 11 настоящим снимкам)
     w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
     bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
-    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
+    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None; spare = (0, None); limit = .55 if art.get("fit") else .8
+    try: cutter = model("b")                                                                            # точная модель вырезки: обычная оставляла воду в петле хвоста сома
+    except Exception as e: say("точная модель вырезки не загрузилась, беру обычную:", why(e)); cutter = model("")
     def done(c):
+        try: c = scene.trim(c, cut)                                                                    # лишний плавничок у хвоста — приписка модели
+        except Exception as e: say("лишний плавничок проверить не удалось:", str(e)[:200])
         try: return scene.refine(c, cut, art["fit"], (eye or (.945,))[0] - .1) if art.get("fit") else c
         except Exception as e: say("поправка по рисунку не вышла, рыба остаётся как нарисована:", str(e)[:200]); return c
+    def last():
+        if best is None and spare[1] is not None: say(f"форма совпала не полностью, беру самую похожую попытку ({spare[0]:.2f})")
+        if best is not None or spare[1] is not None: return done(best if best is not None else spare[1])
+        if art.get("bw"): raise ApiError(0, "модель рыбу не нарисовала, а чёрно-белый рисунок сам по себе не годится")
+        return cut
     for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
-            try: im = Image.open(io.BytesIO(paint(m, prompt, files, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, model(""), "R", 0); like = mask_like(cut, new)
+            try: im = Image.open(io.BytesIO(paint(m, prompt, files, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, cutter, "R", 0); like = mask_like(cut, new)
             except Exception as e:
                 say("рыбу по образцу модель не нарисовала:", why(e))
-                if "daily free allocation" in str(e): return cut
+                if "daily free allocation" in str(e): return last()
                 if getattr(e, "status", 0) not in (0, 200, 400): FAILED.add(m)
                 continue
             say(f"рыба по образцу: силуэт совпал на {like:.2f}, {q}")
-            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < (.55 if art.get("fit") else .8): continue
-            if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = best or new; continue
+            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600: continue
+            if like < limit:
+                if art.get("bw") and like > max(.45, spare[0]): spare = (like, new)
+                continue
+            if art.get("ask") and see(im, art["ask"]).startswith("no"): say("нарисована не та рыба, пробую ещё раз"); continue
+            if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = new if best is None else best; continue
             return done(new)
-    return done(best) if best else cut
+    return last()
 
 def fish_plan(text, key=None, fish=None):
     """(вид рыбы, макет, сцена, описание сцены) для поста или вопроса; None — рыба на картинке не нужна. key и fish — для викторины (там они заданы явно)."""
@@ -1587,7 +1602,7 @@ def draw_scene(prompt):
                 break
             w, h = im.size; k = max(W / w, H / h)
             if (w, h) != (W, H): im = im.resize((max(W, round(w * k)), max(H, round(h * k))), Image.LANCZOS); x, y = (im.size[0] - W) // 2, (im.size[1] - H) // 2; im = im.crop((x, y, x + W, y + H))
-            if not scene_guests(im): return im
+            if not scene_guests(im): return fish_tools()[0].no_porthole(im)
             last = ApiError(200, "в пустую сцену попадало что-то живое"); say("в пустой сцене что-то живое, рисую заново")
         if "daily free allocation" in str(last) or "живое" in str(last): break
     raise last or ApiError(0, "ни одна модель не нарисовала сцену")
@@ -1610,6 +1625,7 @@ def fish_picture(plan, art=False):
     try: bg = draw_scene(prompt)
     except Exception as e:
         say("сцену модель не нарисовала, беру простую воду:", why(e)); bg = scene.water(SCENE_SIZE, rng); prompt = "простая вода без модели"; low = False; layout = {"feed": "whole", "bottom": "whole", "air": "rise"}.get(layout, layout)
+    if used[0].get("w") and layout in ("head", "flank"): layout = "whole"                                # эта рыба свёрнута кольцом: крупно в кадр отдельно попал бы её хвост
     eyes = [tuple((p.get("eye") or (.93, .42))[:2]) for p in used]
     for i, p in enumerate(used):
         if not art and photo_id(p) in USED_FISH: cuts[i], eyes[i] = scene.vary(cuts[i], eyes[i], rng); say("снимок уже выходил — рыба в другом повороте и тоне:", p["f"][:60])
@@ -1699,8 +1715,9 @@ def fish_words(plan, text):
         first = first or img
         try: from PIL import Image; bad = see(Image.open(io.BytesIO(img)), q).startswith("no")
         except Exception as e: bad = False; say("проверить картинку не удалось:", str(e)[:120])
-        if not bad: return img, p
+        if not bad: first = img; break
         say("рыба вышла неудачно, рисую ещё раз")
+    if from_list: TAKEN[:] = [BY_WORDS]
     return first, p
 
 FEW_PHOTOS = 4
@@ -1709,14 +1726,19 @@ def art_turn(photos, arts):
     if not arts or not 0 < len(photos) < FEW_PHOTOS: return False
     mine = {photo_id(p): bool(p.get("art")) for p in photos + arts}; return next((not mine[i] for i in reversed(USED_FISH) if i in mine), False)
 
+BY_WORDS = {"f": "сом по описанию"}      # отметка в state.json: этого сома нарисовали по описанию
+def fish_ways(en):
+    """Чем показать рыбу, по порядку: fish — настоящее фото, fish-art — точный рисунок вида, оживлённый моделью, fish-words — описание вида словами."""
+    photos, arts = fish_photos(en), fish_photos(en, True); ways = ["fish"] * bool(photos) + ["fish-art"] * bool(arts) + ["fish-words"]; last = {n: i for i, n in enumerate(USED_FISH)}
+    if art_turn(photos, arts): return ["fish-art", "fish", "fish-words"]
+    if en == "wels catfish" and arts and not photos and last.get(photo_id(BY_WORDS), -1) < min(last.get(photo_id(p), -1) for p in arts): return ["fish-words", "fish-art"]      # свободных фото сома нет: старые рисунки и проверенное описание чередуются
+    return ways
+
 def fish_any(plan, text, problems):
-    """Картинка с рыбой есть у каждого поста о рыбе: (картинка, описание, источник) или None, если не ответила ни одна модель.
-    Свободное фото вида → сом по проверенному описанию → точный рисунок вида, оживлённый моделью → описание вида словами."""
-    en = plan[0]; photos, arts = fish_photos(en), fish_photos(en, True)
-    ways = [("fish", lambda: fish_picture(plan))] * bool(photos) + [("fish-words", lambda: fish_words(plan, text))] * (en == "wels catfish") + [("fish-art", lambda: fish_picture(plan, True))] * bool(arts) + [("fish-words", lambda: fish_words(plan, text))] * (en != "wels catfish")
-    if art_turn(photos, arts): ways.insert(0, ways.pop([w[0] for w in ways].index("fish-art")))
-    for src, way in ways:
-        try: fish_tools(); img, p = way(); return img, p, src
+    """Картинка с рыбой есть у каждого поста о рыбе: (картинка, описание, источник) или None, если не ответила ни одна модель."""
+    way = {"fish": lambda: fish_picture(plan), "fish-art": lambda: fish_picture(plan, True), "fish-words": lambda: fish_words(plan, text)}
+    for src in fish_ways(plan[0]):
+        try: fish_tools(); img, p = way[src](); return img, p, src
         except Exception as e: TAKEN.clear(); problems.append(f"{FISH_NOTES[1] if src == 'fish' else 'рыба по описанию' if src == 'fish-words' else 'рыба по рисунку'}: {why(e)}")
     return None
 
