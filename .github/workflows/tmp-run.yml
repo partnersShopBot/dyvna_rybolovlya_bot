@@ -1,31 +1,31 @@
-name: Временно — листы с рыбами для просмотра, без сообщений
+name: Временно — листы со свободными снимками рыб для просмотра, без сообщений
 on:
   push:
     branches: [tmp-run]
 permissions:
   contents: write
 jobs:
-  cut:
+  cand:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        n: [0, 1, 2, 3, 4, 5, 6, 7]
+        k: [zander, wels_catfish, common_carp, bream, northern_pike, perch, roach, tench, salmon, chub, burbot, eel, asp, ruffe, sturgeon, sterlet, bleak, round_goby, grayling, gudgeon, ide, minnow, pumpkinseed, white_bream, crucian, silver_crucian, barbel, sabrefish, volga_pikeperch, rudd, vimba, weatherfish, silver_carp, bitterling]
     steps:
       - uses: actions/checkout@v5
-      - run: python3 lookcut.py ${{ matrix.n }} 8
+      - run: python3 cand.py ${{ matrix.k }}
       - uses: actions/upload-artifact@v4
-        with: { name: 'look-${{ matrix.n }}', path: look/, retention-days: 2 }
+        with: { name: 'cand-${{ matrix.k }}', path: look/, retention-days: 3 }
   put:
-    needs: cut
+    needs: cand
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v5
-        with: { path: look, pattern: 'look-*', merge-multiple: true }
+        with: { path: look, pattern: 'cand-*', merge-multiple: true }
       - name: Временная ветка tmp-look (только картинки)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          mkdir out && cp look/* out/ && cd out && git init -q -b tmp-look && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "Временно: листы с рыбами для просмотра" && git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" tmp-look && ls | wc -l
+          mkdir out && cp look/* out/ && cd out && git init -q -b tmp-look && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "Временно: листы со снимками рыб для просмотра" && git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" tmp-look && ls | wc -l
