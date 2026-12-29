@@ -1513,13 +1513,15 @@ def mask_like(a, b):
     return float((x & y).sum() / max(1, (x | y).sum())) * min(k, 1 / k)
 def revive(cut, art, eye=None):
     """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить, k — поправка высоты тела, fit — доля деталей рисунка, которую надо вернуть: модель уводит этот вид в похожий,
-    bw — рисунок чёрно-белый: сам по себе на картинку он не годится}. Один образец точнее трёх: проверено 27.12.2026."""
+    bw — рисунок чёрно-белый: сам по себе на картинку он не годится, ask — вопрос зрячей модели: та ли рыба вышла}. Один образец точнее трёх: проверено 27.12.2026."""
     from PIL import Image
     scene, model = fish_tools()
     if art.get("k"): cut = cut.resize((cut.size[0], round(cut.size[1] * art["k"])), Image.LANCZOS)            # на некоторых старых рисунках рыба заметно выше настоящей: k возвращает верные пропорции (по 11 настоящим снимкам)
     w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
     bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
     prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None; spare = (0, None); limit = .55 if art.get("fit") else .8
+    try: cutter = model("b")                                                                            # точная модель вырезки: обычная оставляла воду в петле хвоста сома
+    except Exception as e: say("точная модель вырезки не загрузилась, беру обычную:", why(e)); cutter = model("")
     def done(c):
         try: c = scene.trim(c, cut)                                                                    # лишний плавничок у хвоста — приписка модели
         except Exception as e: say("лишний плавничок проверить не удалось:", str(e)[:200])
@@ -1533,7 +1535,7 @@ def revive(cut, art, eye=None):
     for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
-            try: im = Image.open(io.BytesIO(paint(m, prompt, files, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, model(""), "R", 0); like = mask_like(cut, new)
+            try: im = Image.open(io.BytesIO(paint(m, prompt, files, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, cutter, "R", 0); like = mask_like(cut, new)
             except Exception as e:
                 say("рыбу по образцу модель не нарисовала:", why(e))
                 if "daily free allocation" in str(e): return last()
@@ -1544,6 +1546,7 @@ def revive(cut, art, eye=None):
             if like < limit:
                 if art.get("bw") and like > max(.45, spare[0]): spare = (like, new)
                 continue
+            if art.get("ask") and see(im, art["ask"]).startswith("no"): say("нарисована не та рыба, пробую ещё раз"); continue
             if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = new if best is None else best; continue
             return done(new)
     return last()

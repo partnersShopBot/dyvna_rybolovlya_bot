@@ -1,4 +1,4 @@
-name: Временно — готовые картинки для просмотра, без сообщений
+name: Временно — проверка того, что лежит в main (без сообщений и без лимита)
 on:
   push:
     branches: [tmp-qa]
@@ -10,27 +10,14 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      matrix: { n: [0, 1, 2, 3] }
+      matrix: { n: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] }
     steps:
       - uses: actions/checkout@v5
-      - run: python3 tiles.py ${{ matrix.n }} 4
+      - run: python3 allcut.py ${{ matrix.n }} 14
       - uses: actions/upload-artifact@v4
         with: { name: 't-${{ matrix.n }}', path: look/, retention-days: 2 }
-  art:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-      - name: Рисуем (в Telegram ничего не уходит, его ключей здесь нет)
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: python3 raw.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: 'art', path: look/, retention-days: 2 }
   put:
-    needs: [t, art]
+    needs: [t]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -38,11 +25,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with: { path: look, pattern: 't-*', merge-multiple: true }
-      - uses: actions/download-artifact@v5
-        continue-on-error: true
-        with: { path: look, name: art }
-      - run: pip install -q pillow && python3 sheet.py
+      - run: pip install -q pillow && python3 sheet2.py
       - name: Временная ветка tmp-look2 (только картинки)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          mkdir out && cp look/sheet_*.jpg out/ && (cp look/raws.jpg look/raw_*.jpg out/ || true) && cd out && git init -q -b tmp-look2 && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "Временно: готовые картинки для просмотра" && git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" tmp-look2 && ls | wc -l
+          mkdir out && cp look/all_*.jpg out/ && cd out && git init -q -b tmp-look2 && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "Временно: список рыб из main" && git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" tmp-look2 && ls | wc -l
