@@ -146,9 +146,11 @@ def merge(new, ref, r=.022, keep=.9, skin=.7, chroma=.5):
     return Image.fromarray(np.dstack([out * 255, pa * 255]).round().astype(np.uint8), "RGBA")
 
 
-def refine(new, ref, k=.5):
-    """Редкий вид модель уводит в похожий (чехоню — в уклейку). Поправка по точному рисунку вида: сначала линия спины и брюха, потом доля k деталей рисунка — рот, глаз, жабры, боковая линия, плавники. Проверено 28–29.12.2026."""
-    f = fit(new, ref); m = np.asarray(merge(f, ref).resize(f.size, Image.LANCZOS), np.float32); d = np.asarray(f, np.float32); a = blur((m[..., 3] > 250).astype(np.float32), 3)[..., None] * k
+def refine(new, ref, k=.6, head=.845):
+    """Редкий вид модель уводит в похожий (чехоню — в уклейку). Поправка по точному рисунку вида ref: линия спины и брюха и доля k его деталей — боковая линия, чешуя, плавники.
+    Дальше head по длине, то есть в самой голове, примеси нет: глаз модели и глаз рисунка стоят не точно друг на друге и двоились бы. Проверено 28–29.12.2026."""
+    f = fit(new, ref); w, h = f.size; m = np.asarray(merge(f, ref).resize((w, h), Image.LANCZOS), np.float32); d = np.asarray(f, np.float32)
+    a = (blur((m[..., 3] > 250).astype(np.float32), 3) * np.clip((head - np.linspace(0, 1, w)[None]) / .08, 0, 1))[..., None] * k
     return Image.fromarray(np.concatenate([d[..., :3] * (1 - a) + m[..., :3] * a, d[..., 3:]], -1).round().astype(np.uint8), "RGBA")
 
 

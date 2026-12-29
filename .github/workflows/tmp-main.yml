@@ -1,30 +1,18 @@
-name: Временно — проверка того, что лежит в main (без сообщений и без лимита)
+name: Временно — крупно головы всех рыб, без сообщений, отчёт текстом
 on:
   push:
     branches: [tmp-qa]
 permissions:
   contents: read
 jobs:
-  main:
+  heads:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-      CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@v5
-        with: { ref: main }
-      - run: git log --oneline -1
-      - name: Проверка настроек (сообщений нет, ключи Cloudflare не передаются)
-        continue-on-error: true
-        run: python3 autopost.py check
-      - name: Рисунки чехони, марены и берша кодом бота, без рисующей модели
-        run: |
-          python3 - <<'P'
-          import json, autopost as A
-          D = json.load(open("fish.json"))
-          for k in ("sabrefish", "common barbel", "volga pikeperch", "ide", "rudd", "crucian carp"):
-              for p in D[k]:
-                  if not p.get("art"): continue
-                  A.restart_clock(); c = A.fish_cut(p); print("РИСУНОК✓", k, p["f"][:50], c.size, {q: v for q, v in p["art"].items() if q in ("k", "fit")})
-          P
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: pip install -q --break-system-packages pillow numpy; python3 heads.py ${{ matrix.n }} 16
