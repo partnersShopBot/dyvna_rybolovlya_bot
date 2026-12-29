@@ -1598,7 +1598,7 @@ def draw_scene(prompt):
                 break
             w, h = im.size; k = max(W / w, H / h)
             if (w, h) != (W, H): im = im.resize((max(W, round(w * k)), max(H, round(h * k))), Image.LANCZOS); x, y = (im.size[0] - W) // 2, (im.size[1] - H) // 2; im = im.crop((x, y, x + W, y + H))
-            if not scene_guests(im): return im
+            if not scene_guests(im): return fish_tools()[0].no_porthole(im)
             last = ApiError(200, "в пустую сцену попадало что-то живое"); say("в пустой сцене что-то живое, рисую заново")
         if "daily free allocation" in str(last) or "живое" in str(last): break
     raise last or ApiError(0, "ни одна модель не нарисовала сцену")
@@ -1621,6 +1621,7 @@ def fish_picture(plan, art=False):
     try: bg = draw_scene(prompt)
     except Exception as e:
         say("сцену модель не нарисовала, беру простую воду:", why(e)); bg = scene.water(SCENE_SIZE, rng); prompt = "простая вода без модели"; low = False; layout = {"feed": "whole", "bottom": "whole", "air": "rise"}.get(layout, layout)
+    if used[0].get("w") and layout in ("head", "flank"): layout = "whole"                                # эта рыба свёрнута кольцом: крупно в кадр отдельно попал бы её хвост
     eyes = [tuple((p.get("eye") or (.93, .42))[:2]) for p in used]
     for i, p in enumerate(used):
         if not art and photo_id(p) in USED_FISH: cuts[i], eyes[i] = scene.vary(cuts[i], eyes[i], rng); say("снимок уже выходил — рыба в другом повороте и тоне:", p["f"][:60])

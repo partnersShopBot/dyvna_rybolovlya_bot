@@ -177,6 +177,17 @@ def merge(new, ref, r=.022, keep=.9, skin=.7, chroma=.5):
     return Image.fromarray(np.dstack([out * 255, pa * 255]).round().astype(np.uint8), "RGBA")
 
 
+def no_porthole(im):
+    """Модель иногда рисует воду как в круглом иллюминаторе: углы кадра чёрные. Такая сцена обрезается до светлых углов и растягивается обратно. Обычная темнота (глубина, чёрная вода у дна) не трогается."""
+    W, H = im.size; a = np.asarray(im.convert("L").resize((160, 120), Image.BOX), np.float32) / 255
+    def dark(z):
+        x, y = round(z * 160), round(z * 120); b = a[y:120 - y, x:160 - x]; h, w = b.shape; k, m = max(3, h // 14), h // 2; n = w // 2; e = lambda r, c: float(b[r, c].mean()); t, d, l, r = slice(0, k), slice(h - k, h), slice(0, k), slice(w - k, w); mx, my = slice(n - 2 * k, n + 2 * k), slice(m - 2 * k, m + 2 * k)
+        return sum(e(p, q) < .12 and min(e(p, mx), e(my, q)) > max(.17, 2.8 * e(p, q)) for p in (t, d) for q in (l, r))      # угол чёрный, а середины обеих сторон рядом светлые
+    if dark(0) < 2: return im
+    z = next((z for z in (.04, .06, .08, .1, .12, .14, .16, .18, .2, .22) if not dark(z)), .24) + .02
+    return im.crop((round(z * W), round(z * H), round((1 - z) * W), round((1 - z) * H))).resize((W, H), Image.LANCZOS)
+
+
 def trim(new, ref):
     """Модель любит пририсовать рыбе лишний плавничок у хвоста: на спине (он бывает только у лососёвых) или под брюхом. Небольшой выступ там, где у точного рисунка ref ничего не торчит, срезается по линии спины или брюха."""
     n = 400; al = lambda c: np.asarray(c.getchannel("A").resize((n, 400), Image.BILINEAR)) > 127; w, h = new.size; X = np.linspace(0, n - 1, w); y = np.arange(h, dtype=np.float32)[:, None]; A = np.asarray(new.getchannel("A"), np.float32); cut = False
