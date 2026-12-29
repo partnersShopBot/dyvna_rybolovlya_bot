@@ -1,18 +1,17 @@
-name: Временно — крупно головы всех рыб, без сообщений, отчёт текстом
+name: Временно — отдельные рыбы крупно для просмотра, без сообщений
 on:
   push:
     branches: [tmp-qa]
 permissions:
-  contents: read
+  contents: write
 jobs:
-  heads:
+  big:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - env: { GH_TOKEN: '${{ github.token }}' }
-        run: pip install -q --break-system-packages pillow numpy; python3 heads.py ${{ matrix.n }} 16
+      - run: cat list.txt; python3 big.py 0 1 "$(cat list.txt)"
+      - name: Временная ветка tmp-look2 (только картинки)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir out && cp look/* out/ && cd out && git init -q -b tmp-look2 && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "Временно: рыбы крупно для просмотра" && git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" tmp-look2 && ls | wc -l

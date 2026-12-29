@@ -75,10 +75,29 @@ def main_piece(m):
     return np.asarray(keep, np.float32) / 255, best[0] / max(1, int(s.sum()))
 
 
-def cut_fish(im, session, head, tilt=0.):
-    """Фото -> (вырезка RGBA: рыба горизонтально, головой вправо; числа для проверки). head — «L» или «R»: где голова на фото; tilt — наклон рыбы на фото."""
+def fill_holes(a):
+    """Дыры внутри рыбы (светлый зрачок, белое брюхо на рисунке) закрываются: всё, до чего фон не доходит от краёв кадра, — рыба."""
+    h, w = a.shape; k = max(1, max(h, w) // 480); m = np.pad(np.asarray(Image.fromarray(np.uint8(a * 255)).resize((max(1, w // k), max(1, h // k)), Image.BOX)) > 110, 1); bg = np.zeros_like(m); bg[0], bg[-1], bg[:, 0], bg[:, -1] = True, True, True, True
+    while True:
+        n = bg.copy(); n[1:] |= bg[:-1]; n[:-1] |= bg[1:]; n[:, 1:] |= n[:, :-1]; n[:, :-1] |= n[:, 1:]; n &= ~m
+        if (n == bg).all(): break
+        bg = n
+    hole = Image.fromarray(np.uint8((~bg & ~m)[1:-1]) * 255).filter(ImageFilter.MaxFilter(5)).resize((w, h), Image.BILINEAR); return np.maximum(a, np.asarray(hole, np.float32) / 255)
+
+
+def wipe(cut, polys):
+    """Стереть с вырезки лишнее (травинку, чужой плавник): polys — многоугольники в долях ширины и высоты вырезки."""
+    from PIL import ImageDraw
+    w, h = cut.size; m = Image.new("L", (w, h), 255); d = ImageDraw.Draw(m)
+    for q in polys: d.polygon([(x * w, y * h) for x, y in q], fill=0)
+    a = np.asarray(cut.getchannel("A"), np.float32) * np.asarray(m.filter(ImageFilter.GaussianBlur(1.6)), np.float32) / 255; cut = cut.copy(); cut.putalpha(Image.fromarray(np.uint8(a)))
+    return cut.crop(cut.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
+
+
+def cut_fish(im, session, head, tilt=0., holes=False, extra=()):
+    """Фото -> (вырезка RGBA: рыба горизонтально, головой вправо; числа для проверки). head — «L» или «R»: где голова на фото; tilt — наклон рыбы на фото; holes — закрыть дыры внутри рыбы; extra — что стереть."""
     im = im.convert("RGB"); a = mask_of(im, session); keep, share = main_piece(a > .5); a = a * np.clip(keep * 1.2, 0, 1)
-    H, W = a.shape; edge = float(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).mean()); area = float((a > .5).mean())
+    H, W = a.shape; edge = float(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).mean()); area = float((a > .5).mean()); a = fill_holes(a) if holes else a
     ys, xs = np.nonzero(a > .02)
     if len(xs) < 500: raise ValueError("рыба на фото не найдена")
     p = max(8, W // 100); x0, x1, y0, y1 = max(0, xs.min() - p), min(W, xs.max() + p), max(0, ys.min() - p), min(H, ys.max() + p)
@@ -94,7 +113,8 @@ def cut_fish(im, session, head, tilt=0.):
     cut = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), a * 255]).astype(np.uint8), "RGBA")
     if abs(tilt) > 1.5: cut = cut.rotate(tilt, Image.BICUBIC, expand=True)
     if head == "L": cut = cut.transpose(Image.FLIP_LEFT_RIGHT)
-    return cut.crop(cut.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox()), {"share": round(share, 3), "edge": round(edge, 4), "area": round(area, 3)}
+    cut = cut.crop(cut.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
+    return wipe(cut, extra) if extra else cut, {"share": round(share, 3), "edge": round(edge, 4), "area": round(area, 3)}
 
 
 # ───────────── рыба в сцене ─────────────
