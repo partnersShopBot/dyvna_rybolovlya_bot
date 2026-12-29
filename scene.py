@@ -332,9 +332,9 @@ def build(bg, cuts, layout, rng, eye=(.93, .4), bottom=False, calm=False):
         fx, fy = (W * float(u(.36, .42)) if flip else W * float(u(.58, .64))), H * float(u(.42, .5)); dx, dy = (ex - .5) * w, (ey - .5) * w * asp
         ang = side(float(u(-6, 4))); a = math.radians(ang); dx = -dx if flip else dx; cx, cy = fx - (math.cos(a) * dx + math.sin(a) * dy), fy - (-math.sin(a) * dx + math.cos(a) * dy)
         B, _ = place(B, c, cx, cy, w, ang, flip, 0, haze=.10, light=1.12, tint=.38, soft=.5); return finish(B, rng, 14)
-    if layout == "flank":                                                    # крупно бок: чешуя, боковая линия
-        B = blur(B, 6); w = max(min(W * float(u(1.25, 1.45)), 1.45 * c.size[0], 1.15 * H / asp), W * .8)
-        B, _ = place(B, c, W * .5 + side(-.06) * w, H * .5, w, side(float(u(-5, 5))), flip, 0, haze=.10, light=1.12, tint=.38, soft=.5); return finish(B, rng, 14)
+    if layout == "flank":                                                    # крупно бок: чешуя, боковая линия. Голова в кадре всегда целиком, за край уходит только хвост: глаз у самого края выглядит браком
+        B = blur(B, 6); w = min(W * float(u(1.1, 1.28)), max(1.45 * c.size[0], W * .8), .84 * H / asp); w = min(w, W * .86) if w < W * 1.09 else w; cx = max(W * float(u(.06, .09)) + w / 2, W * .5)      # хвост или уходит за край заметно, или виден целиком
+        B, _ = place(B, c, cx if flip else W - cx, H * .5, w, side(float(u(-4, 4))), flip, 0, haze=.10, light=1.12, tint=.38, soft=.5); return finish(B, rng, 14)
     if layout == "feed":                                                     # кормится у дна: нос вниз, облачко мути
         w = fit(W * float(u(.52, .62)), .55); ang = side(-float(u(20, 30))); h = w * asp; cx = W * (.5 + (-.04 if flip else .04)) + float(u(-30, 30)); cy = H * .84 - math.sin(math.radians(abs(ang))) * w / 2 - h * .12
         mx, my = snout(c, cx, cy, w, ang, flip); B, _ = place(B, c, cx, cy, w, ang, flip, bend, haze=.17, shadow=(0, H * .9, w * .4, H * .025, .3)); B = silt(B, mx, my + H * .02, W * .085, rng); return finish(B, rng)

@@ -1525,7 +1525,8 @@ def revive(cut, art, eye=None):
         try: return scene.refine(c, cut, art["fit"], (eye or (.945,))[0] - .1) if art.get("fit") else c
         except Exception as e: say("поправка по рисунку не вышла, рыба остаётся как нарисована:", str(e)[:200]); return c
     def last():
-        if best or spare[1]: return done(best or spare[1])
+        if best is None and spare[1] is not None: say(f"форма совпала не полностью, беру самую похожую попытку ({spare[0]:.2f})")
+        if best is not None or spare[1] is not None: return done(best if best is not None else spare[1])
         if art.get("bw"): raise ApiError(0, "модель рыбу не нарисовала, а чёрно-белый рисунок сам по себе не годится")
         return cut
     for m, tries in ART_CHAIN:
@@ -1542,7 +1543,7 @@ def revive(cut, art, eye=None):
             if like < limit:
                 if art.get("bw") and like > max(.45, spare[0]): spare = (like, new)
                 continue
-            if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = best or new; continue
+            if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = new if best is None else best; continue
             return done(new)
     return last()
 
@@ -1709,8 +1710,9 @@ def fish_words(plan, text):
         first = first or img
         try: from PIL import Image; bad = see(Image.open(io.BytesIO(img)), q).startswith("no")
         except Exception as e: bad = False; say("проверить картинку не удалось:", str(e)[:120])
-        if not bad: return img, p
+        if not bad: first = img; break
         say("рыба вышла неудачно, рисую ещё раз")
+    if from_list: TAKEN[:] = [BY_WORDS]
     return first, p
 
 FEW_PHOTOS = 4
@@ -1719,14 +1721,19 @@ def art_turn(photos, arts):
     if not arts or not 0 < len(photos) < FEW_PHOTOS: return False
     mine = {photo_id(p): bool(p.get("art")) for p in photos + arts}; return next((not mine[i] for i in reversed(USED_FISH) if i in mine), False)
 
+BY_WORDS = {"f": "сом по описанию"}      # отметка в state.json: этого сома нарисовали по описанию
+def fish_ways(en):
+    """Чем показать рыбу, по порядку: fish — настоящее фото, fish-art — точный рисунок вида, оживлённый моделью, fish-words — описание вида словами."""
+    photos, arts = fish_photos(en), fish_photos(en, True); ways = ["fish"] * bool(photos) + ["fish-art"] * bool(arts) + ["fish-words"]; last = {n: i for i, n in enumerate(USED_FISH)}
+    if art_turn(photos, arts): return ["fish-art", "fish", "fish-words"]
+    if en == "wels catfish" and arts and not photos and last.get(photo_id(BY_WORDS), -1) < min(last.get(photo_id(p), -1) for p in arts): return ["fish-words", "fish-art"]      # свободных фото сома нет: старые рисунки и проверенное описание чередуются
+    return ways
+
 def fish_any(plan, text, problems):
-    """Картинка с рыбой есть у каждого поста о рыбе: (картинка, описание, источник) или None, если не ответила ни одна модель.
-    Свободное фото вида → сом по проверенному описанию → точный рисунок вида, оживлённый моделью → описание вида словами."""
-    en = plan[0]; photos, arts = fish_photos(en), fish_photos(en, True)
-    ways = [("fish", lambda: fish_picture(plan))] * bool(photos) + [("fish-words", lambda: fish_words(plan, text))] * (en == "wels catfish") + [("fish-art", lambda: fish_picture(plan, True))] * bool(arts) + [("fish-words", lambda: fish_words(plan, text))] * (en != "wels catfish")
-    if art_turn(photos, arts): ways.insert(0, ways.pop([w[0] for w in ways].index("fish-art")))
-    for src, way in ways:
-        try: fish_tools(); img, p = way(); return img, p, src
+    """Картинка с рыбой есть у каждого поста о рыбе: (картинка, описание, источник) или None, если не ответила ни одна модель."""
+    way = {"fish": lambda: fish_picture(plan), "fish-art": lambda: fish_picture(plan, True), "fish-words": lambda: fish_words(plan, text)}
+    for src in fish_ways(plan[0]):
+        try: fish_tools(); img, p = way[src](); return img, p, src
         except Exception as e: TAKEN.clear(); problems.append(f"{FISH_NOTES[1] if src == 'fish' else 'рыба по описанию' if src == 'fish-words' else 'рыба по рисунку'}: {why(e)}")
     return None
 
