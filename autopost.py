@@ -1456,14 +1456,27 @@ def photo_queue(en, art=False):
     last = {n: i for i, n in enumerate(USED_FISH)}; ps = fish_photos(en, art); random.shuffle(ps)
     return sorted(ps, key=lambda p: last.get(photo_id(p), -1))
 
+def fish_libs():
+    """Ставит библиотеки для картинок. Связь у машины GitHub иногда рвётся посреди скачивания (так было 29.12.2026), поэтому попыток до трёх."""
+    last = "не хватило времени"
+    for more in (("--resume-retries", "5"), (), ()):                                                    # докачка есть не в каждой версии pip, поэтому дальше — без неё
+        t = min(110, time_left(BUDGET_MAIN) - 45)
+        if t < 15: break
+        try: r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input", "--break-system-packages", "--retries", "5", "--timeout", "20", *more, *FISH_LIBS], capture_output=True, text=True, timeout=t)
+        except subprocess.TimeoutExpired: last = "скачивание зависло"; continue
+        if not r.returncode: return
+        last = (r.stderr or r.stdout).strip()[-300:]; say("библиотеки не установились, пробую ещё раз:", last[-160:].replace("\n", " ")); sleep(3)
+    raise ApiError(0, "библиотеки не установились: " + last)
+
 def fish_tools():
     """(scene.py, модель вырезки по пометке снимка). Чего не хватает — ставится и скачивается само; с собой в репозитории возить не нужно."""
     if "tools" in _FISH: return _FISH["tools"]
+    if "broken" in _FISH: raise _FISH["broken"]                                                          # уже не вышло: второй раз время не тратим
     try: import numpy, PIL, onnxruntime                                                                 # noqa: F401
     except ImportError:
         say("ставлю библиотеки для картинок:", *FISH_LIBS)
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input", "--break-system-packages", *FISH_LIBS], capture_output=True, text=True, timeout=200)
-        if r.returncode: raise ApiError(0, "библиотеки не установились: " + (r.stderr or r.stdout).strip()[-300:])
+        try: fish_libs()
+        except ApiError as e: _FISH["broken"] = e; raise
         import importlib, site; importlib.invalidate_caches(); p = site.getusersitepackages(); sys.path.append(p) if p not in sys.path else None
     import onnxruntime as ort
     sys.path.insert(0, str(HERE)) if str(HERE) not in sys.path else None
@@ -1738,7 +1751,9 @@ def fish_any(plan, text, problems):
     """Картинка с рыбой есть у каждого поста о рыбе: (картинка, описание, источник) или None, если не ответила ни одна модель."""
     way = {"fish": lambda: fish_picture(plan), "fish-art": lambda: fish_picture(plan, True), "fish-words": lambda: fish_words(plan, text)}
     for src in fish_ways(plan[0]):
-        try: fish_tools(); img, p = way[src](); return img, p, src
+        try:
+            if src != "fish-words": fish_tools()                                                         # рыбу по описанию модель рисует целиком сама: библиотеки для неё не нужны
+            img, p = way[src](); return img, p, src
         except Exception as e: TAKEN.clear(); problems.append(f"{FISH_NOTES[1] if src == 'fish' else 'рыба по описанию' if src == 'fish-words' else 'рыба по рисунку'}: {why(e)}")
     return None
 
