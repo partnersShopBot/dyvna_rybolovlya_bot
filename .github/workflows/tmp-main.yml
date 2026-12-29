@@ -1,21 +1,32 @@
-name: Временно — отдельные рыбы крупно для просмотра, без сообщений
+name: Временно — новые вырезки рыб для просмотра, без сообщений
 on:
   push:
     branches: [tmp-qa]
 permissions:
   contents: write
 jobs:
-  big:
+  t:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { n: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] }
     steps:
       - uses: actions/checkout@v5
-      - name: Рисуем (в Telegram ничего не уходит, его ключей здесь нет)
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: python3 arts.py
+      - run: python3 tiles.py ${{ matrix.n }} 14
+      - uses: actions/upload-artifact@v4
+        with: { name: 't-${{ matrix.n }}', path: look/, retention-days: 2 }
+  put:
+    needs: t
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { path: look, pattern: 't-*', merge-multiple: true }
+      - run: pip install -q pillow && python3 sheet.py
       - name: Временная ветка tmp-look2 (только картинки)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          mkdir out && cp look/*.jpg out/ && cd out && git init -q -b tmp-look2 && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "Временно: рыбы крупно для просмотра" && git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" tmp-look2 && ls | wc -l
+          mkdir out && cp look/sheet_*.jpg out/ && cd out && git init -q -b tmp-look2 && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "Временно: вырезки рыб для просмотра" && git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" tmp-look2 && ls | wc -l
