@@ -94,8 +94,18 @@ def wipe(cut, polys):
     return cut.crop(cut.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
 
 
-def cut_fish(im, session, head, tilt=0., holes=False, extra=()):
-    """Фото -> (вырезка RGBA: рыба горизонтально, головой вправо; числа для проверки). head — «L» или «R»: где голова на фото; tilt — наклон рыбы на фото; holes — закрыть дыры внутри рыбы; extra — что стереть."""
+def heal(cut, spots):
+    """Закрасить пятно (каплю, травинку, блик) кожей рядом: spots — [x, y, радиус, откуда взять по x, по y]; x и радиус — в долях ширины вырезки, y — в долях высоты."""
+    a = np.asarray(cut, np.float32).copy(); h, w = a.shape[:2]; a[..., :3] *= a[..., 3:] / 255
+    for x, y, r, dx, dy in spots:
+        X, Y, R, DX, DY = x * w, y * h, max(3., r * w), round(dx * w), round(dy * h); x0, x1, y0, y1 = max(0, int(X - R)), min(w, int(X + R) + 1), max(0, int(Y - R)), min(h, int(Y + R) + 1)
+        yy, xx = np.mgrid[y0:y1, x0:x1]; m = np.clip((R - np.hypot(xx - X, yy - Y)) / (.35 * R), 0, 1)[..., None]
+        a[y0:y1, x0:x1] = a[y0:y1, x0:x1] * (1 - m) + a[np.clip(yy + DY, 0, h - 1), np.clip(xx + DX, 0, w - 1)] * m
+    a[..., :3] = np.clip(a[..., :3] / np.maximum(a[..., 3:] / 255, 1e-3), 0, 255); return Image.fromarray(a.round().astype(np.uint8), "RGBA")
+
+
+def cut_fish(im, session, head, tilt=0., holes=False, extra=(), spots=()):
+    """Фото -> (вырезка RGBA: рыба горизонтально, головой вправо; числа для проверки). head — «L» или «R»: где голова на фото; tilt — наклон рыбы на фото; holes — закрыть дыры внутри рыбы; extra — что стереть; spots — что закрасить кожей рядом (места — на вырезке до стирания)."""
     im = im.convert("RGB"); a = mask_of(im, session); keep, share = main_piece(a > .5); a = a * np.clip(keep * 1.2, 0, 1)
     H, W = a.shape; edge = float(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).mean()); area = float((a > .5).mean()); fill = fill_holes(a) if holes else np.zeros_like(a)
     ys, xs = np.nonzero(a > .02)
@@ -114,6 +124,7 @@ def cut_fish(im, session, head, tilt=0., holes=False, extra=()):
     if abs(tilt) > 1.5: cut = cut.rotate(tilt, Image.BICUBIC, expand=True)
     if head == "L": cut = cut.transpose(Image.FLIP_LEFT_RIGHT)
     cut = cut.crop(cut.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
+    if spots: cut = heal(cut, spots)
     return wipe(cut, extra) if extra else cut, {"share": round(share, 3), "edge": round(edge, 4), "area": round(area, 3)}
 
 

@@ -1494,8 +1494,8 @@ def fish_cut(p):
         except Exception as e: errs.append(str(e)[:120]); raw = None
     if not raw: raise ApiError(0, "фото не скачалось: " + "; ".join(errs))
     if p.get("c"): im = im.crop(tuple(round(v * im.size[i % 2]) for i, v in enumerate(p["c"])))          # на снимке не одна рыба — берём только нужную
-    cut, q = scene.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0), bool(p.get("z")), p.get("x") or ()); a = p.get("a", q["area"]); _FISH["last"] = q
-    if q["share"] < .97 or q["edge"] > .012 or abs(q["area"] - a) > .12 * a + .01 or cut.size[0] < 600: raise ApiError(200, f"вырезка не прошла проверку: {q}, было {a}")
+    cut, q = scene.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0), bool(p.get("z")), p.get("x") or (), p.get("p") or ()); a = p.get("a", q["area"]); _FISH["last"] = q
+    if q["share"] < p.get("s", .97) or q["edge"] > p.get("e", .012) or abs(q["area"] - a) > .12 * a + .01 or cut.size[0] < 600: raise ApiError(200, f"вырезка не прошла проверку: {q}, было {a}")
     return revive(cut, p["art"], p.get("eye")) if p.get("art") else cut
 
 # Свободного фото вида нет — рыбу рисует модель, но не по словам, а по точному цветному рисунку этого вида из старых определителей (общественное достояние).
