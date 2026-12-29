@@ -10,7 +10,7 @@ F = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13); B
 def cut(p):
     _, raw, _ = A.http("GET", p["u"], {"User-Agent": A.UA + " (+https://github.com/partnersShopBot/dyvna_rybolovlya_bot)"}, timeout=60, tries=3); im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
     if p.get("c"): im = im.crop(tuple(round(v * im.size[i % 2]) for i, v in enumerate(p["c"])))
-    return S.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0), bool(p.get("z")), p.get("x") or (), p.get("p") or ())
+    c, num = S.cut_fish(im, model(p.get("m", "")), p["h"], p.get("t", 0), bool(p.get("z")), p.get("x") or (), p.get("p") or ()); return (S.tone(c, p["q"]) if p.get("q") else c), num
 def part(c, x0, x1, w, step, y0=0., y1=1.):
     g = c.crop((round(x0 * c.size[0]), round(y0 * c.size[1]), round(x1 * c.size[0]), round(y1 * c.size[1]))); h = max(8, round(w * g.size[1] / g.size[0])); g = g.resize((w, h), Image.LANCZOS); o = Image.new("RGB", (w + 26, h + 18), BG); o.paste(g, (24, 16), g); d = ImageDraw.Draw(o)
     v = -(-x0 // step) * step

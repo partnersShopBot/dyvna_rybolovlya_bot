@@ -104,6 +104,18 @@ def heal(cut, spots):
     a[..., :3] = np.clip(a[..., :3] / np.maximum(a[..., 3:] / 255, 1e-3), 0, 255); return Image.fromarray(a.round().astype(np.uint8), "RGBA")
 
 
+def tone(cut, sat=1., to=None, k=0.):
+    """Цвет вырезки: sat — насыщенность (снимок под лампой аквариума бывает слишком жёлтым), to и k — на какую долю подтянуть общий оттенок к оттенку to (три числа, средняя яркость 1)."""
+    a = np.asarray(cut, np.float32); c = a[..., :3]; c = (c @ LUM)[..., None] * (1 - sat) + c * sat
+    if to is not None: c = c * (np.asarray(to, np.float32) / np.maximum(hue(cut), 1e-3)) ** k
+    return Image.fromarray(np.dstack([np.clip(c, 0, 255), a[..., 3]]).round().astype(np.uint8), "RGBA")
+
+
+def hue(cut):
+    """Общий оттенок рыбы: средний цвет, делённый на среднюю яркость."""
+    a = np.asarray(cut, np.float32); m = a[..., 3] > 200; c = a[..., :3][m].mean(0) if m.any() else np.ones(3, np.float32); return c / max(float(c @ LUM), 1e-3)
+
+
 def cut_fish(im, session, head, tilt=0., holes=False, extra=(), spots=()):
     """Фото -> (вырезка RGBA: рыба горизонтально, головой вправо; числа для проверки). head — «L» или «R»: где голова на фото; tilt — наклон рыбы на фото; holes — закрыть дыры внутри рыбы; extra — что стереть; spots — что закрасить кожей рядом (места — на вырезке до стирания)."""
     im = im.convert("RGB"); a = mask_of(im, session); keep, share = main_piece(a > .5); a = a * np.clip(keep * 1.2, 0, 1)
@@ -331,11 +343,11 @@ def build(bg, cuts, layout, rng, eye=(.93, .4), bottom=False, calm=False):
     fit = lambda w, share=.62: min(w, share * H / asp)                       # высокая рыба не должна занимать всю высоту кадра
     side = (lambda s: s if not flip else -s)                                 # знак угла: «нос вниз» не зависит от того, куда смотрит рыба
     if layout == "school":
-        n = int(rng.integers(5, 8)); items = []
+        n = int(rng.integers(5, 8)); items = []; mean = np.mean([hue(k) for k in cuts], 0); cuts = [tone(k, 1, mean, .75) for k in cuts]      # одна стая — один оттенок, хотя снимки разные
         for i in range(n): z = i / (n - 1); items.append((z, cuts[int(rng.integers(0, len(cuts)))]))
         xs = rng.permutation(n)
         for (z, k), xi in zip(items, xs):                                    # дальние — меньше, бледнее и размытее, рисуются первыми
-            w = min(W * (.20 + .34 * z), .42 * H / (k.size[1] / k.size[0])); x = W * (.12 + .76 * (xi + .5) / n) if z < 1 else W * u(.42, .58); y = H * (u(.2, .8) if z < 1 else u(.45, .6))
+            w = min(W * (.20 + .34 * z), .42 * H / (k.size[1] / k.size[0])); x = W * (.12 + .76 * (xi + .5) / n) if z < 1 else W * u(.42, .58); y = H * (u(.2, .8) if z < 1 else u(.45, .6)); x = max(x, w / 2 + .03 * W) if flip else min(x, W - w / 2 - .03 * W)      # голова не режется краем кадра
             B, _ = place(B, k, x, y, w, side(float(u(-6, 6))), flip, float(u(-.03, .03)), haze=.55 - .36 * z, light=1 + .1 * z, soft=2.6 - 2 * z)
         return finish(B, rng)
     if layout == "head":                                                     # крупно голова: рыба больше кадра, фон не в фокусе
