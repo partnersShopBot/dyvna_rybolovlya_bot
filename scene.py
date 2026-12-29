@@ -76,13 +76,13 @@ def main_piece(m):
 
 
 def fill_holes(a):
-    """Дыры внутри рыбы (светлый зрачок, белое брюхо на рисунке) закрываются: всё, до чего фон не доходит от краёв кадра, — рыба."""
+    """Дыры и полупрозрачные места внутри рыбы (светлый зрачок, белое брюхо на рисунке) закрываются: всё, до чего фон не доходит от краёв кадра, — рыба."""
     h, w = a.shape; k = max(1, max(h, w) // 480); m = np.pad(np.asarray(Image.fromarray(np.uint8(a * 255)).resize((max(1, w // k), max(1, h // k)), Image.BOX)) > 110, 1); bg = np.zeros_like(m); bg[0], bg[-1], bg[:, 0], bg[:, -1] = True, True, True, True
     while True:
         n = bg.copy(); n[1:] |= bg[:-1]; n[:-1] |= bg[1:]; n[:, 1:] |= n[:, :-1]; n[:, :-1] |= n[:, 1:]; n &= ~m
         if (n == bg).all(): break
         bg = n
-    hole = Image.fromarray(np.uint8((~bg & ~m)[1:-1, 1:-1]) * 255).filter(ImageFilter.MaxFilter(7)).resize((w, h), Image.BILINEAR); return np.asarray(hole, np.float32) / 255
+    body = Image.fromarray(np.uint8(~bg[1:-1, 1:-1]) * 255).filter(ImageFilter.MinFilter(5)).resize((w, h), Image.BILINEAR); return np.asarray(body, np.float32) / 255
 
 
 def wipe(cut, polys):
