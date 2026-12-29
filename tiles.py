@@ -24,7 +24,9 @@ for i, e in enumerate(R):
     try: A.restart_clock(); c, num = cut(p)
     except Exception as x:
         t = Image.new("RGB", (W + 30, 60), (90, 30, 30)); ImageDraw.Draw(t).text((6, 6), f"#{i} {k} {p['f'][:50]}\n{repr(x)[:150]}", fill=(255, 255, 255), font=F); t.save(f"look/t_{i:03d}.png"); print(i, k, repr(x)[:300], flush=True); continue
-    P = [part(c, 0, 1, W, .1)]
+    P = [part(c, 0, 1, W, .1)]; ey = p.get("eye")
+    if ey:                                                                                                 # кружок там, где бот считает глаз
+        c = c.copy(); d0 = ImageDraw.Draw(c); r0 = max(4, round(.012 * c.size[0])); X, Y = ey[0] * c.size[0], ey[1] * c.size[1]; d0.ellipse((X - r0, Y - r0, X + r0, Y + r0), outline=(255, 0, 255, 255), width=max(2, r0 // 7))
     if not o.get("short"): head, tail = part(c, .72, 1, 374, .04), part(c, 0, .28, 374, .04); r = Image.new("RGB", (W + 30, max(head.size[1], tail.size[1])), (40, 40, 40)); r.paste(tail, (0, 0)); r.paste(head, (404, 0)); P.append(r)
     for z in o.get("zoom", []): P.append(part(c, z[0], z[1], W, .01 if z[1] - z[0] < .21 else .02 if z[1] - z[0] < .45 else .05, z[2], z[3]))
     H = 20 + sum(q.size[1] + 3 for q in P); t = Image.new("RGB", (W + 30, H), (40, 40, 40)); ImageDraw.Draw(t).text((4, 2), f"#{i} {k} | {p['f'][:44]} | {c.size[0]}x{c.size[1]} {p.get('m','')} {num['share']} {num['edge']}", fill=(255, 255, 255), font=F); y = 20
