@@ -177,6 +177,28 @@ def merge(new, ref, r=.022, keep=.9, skin=.7, chroma=.5):
     return Image.fromarray(np.dstack([out * 255, pa * 255]).round().astype(np.uint8), "RGBA")
 
 
+def trim(new, ref):
+    """Модель любит пририсовать рыбе лишний плавничок у хвоста: на спине (он бывает только у лососёвых) или под брюхом. Небольшой выступ там, где у точного рисунка ref ничего не торчит, срезается по линии спины или брюха."""
+    n = 400; al = lambda c: np.asarray(c.getchannel("A").resize((n, 400), Image.BILINEAR)) > 127; w, h = new.size; X = np.linspace(0, n - 1, w); y = np.arange(h, dtype=np.float32)[:, None]; A = np.asarray(new.getchannel("A"), np.float32); cut = False
+    lines, base = _spine(np.asarray(new.getchannel("A"), np.float32) / 255), _spine(np.asarray(ref.getchannel("A"), np.float32) / 255); m, r = al(new), al(ref)
+    for side in (0, 1):                                                      # 0 — спина, 1 — брюхо
+        out = lambda q, line: line - q.argmax(0) / 400. if side == 0 else (400 - q[::-1].argmax(0)) / 400. - line
+        a, own = out(m, lines[side]), np.convolve(out(r, base[side]) > .02, np.ones(23), "same") > 0; bad = np.zeros(n, bool); i = round(.18 * n)
+        while i < round(.5 * n):                                             # выступ — от места, где контур отошёл от линии, до места, где вернулся
+            if a[i] > .008:
+                j = i
+                while j < n and a[j] > .008: j += 1
+                q = (j - i) // 4
+                if .018 < a[i:j].max() < .12 and j - i < .1 * n and not own[i + q:j - q].any(): bad[max(0, i - 2):j + 2] = True
+                i = j
+            i += 1
+        if not bad.any(): continue
+        line = np.interp(X, np.arange(n), lines[side]) * h; on = np.interp(X, np.arange(n), bad.astype(np.float32)) > .5; d = (y - line[None]) * (1 if side == 0 else -1)
+        A = A * np.where(on[None], np.clip(d / max(1.5, h / 200) + .5, 0, 1), 1); cut = True
+    if not cut: return new
+    c = new.copy(); c.putalpha(Image.fromarray(np.uint8(A))); return c.crop(c.getchannel("A").point(lambda v: 255 * (v > 24)).getbbox())
+
+
 def refine(new, ref, k=.6, head=.845):
     """Редкий вид модель уводит в похожий (чехоню — в уклейку). Поправка по точному рисунку вида ref: линия спины и брюха и доля k его деталей — боковая линия, чешуя, плавники.
     Дальше head по длине, то есть в самой голове, примеси нет: глаз модели и глаз рисунка стоят не точно друг на друге и двоились бы. Проверено 28–29.12.2026."""

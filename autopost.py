@@ -1511,30 +1511,40 @@ def mask_like(a, b):
     x, y = (np.asarray(c.getchannel("A").resize((400, 160), Image.BILINEAR)) > 127 for c in (a, b)); k = (a.size[0] / a.size[1]) / (b.size[0] / b.size[1])
     return float((x & y).sum() / max(1, (x | y).sum())) * min(k, 1 / k)
 def revive(cut, art, eye=None):
-    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить, k — поправка высоты тела, fit — доля деталей рисунка, которую надо вернуть: модель уводит этот вид в похожий}. Один образец точнее трёх: проверено 27.12.2026."""
+    """Рисунок рыбы -> та же рыба как на фотографии. art: {name — как назвать рыбу модели, marks — что обязательно сохранить, k — поправка высоты тела, fit — доля деталей рисунка, которую надо вернуть: модель уводит этот вид в похожий,
+    bw — рисунок чёрно-белый: сам по себе на картинку он не годится}. Один образец точнее трёх: проверено 27.12.2026."""
     from PIL import Image
     scene, model = fish_tools()
     if art.get("k"): cut = cut.resize((cut.size[0], round(cut.size[1] * art["k"])), Image.LANCZOS)            # на некоторых старых рисунках рыба заметно выше настоящей: k возвращает верные пропорции (по 11 настоящим снимкам)
     w, h = cut.size; W, H = 508, 380; k = min(.9 * W / w, .84 * H / h); small = cut.resize((round(w * k), round(h * k)), Image.LANCZOS)      # модель принимает образец меньше 512×512
     bg = Image.new("RGB", (W, H), (104, 128, 118)); bg.paste(small, ((W - small.size[0]) // 2, (H - small.size[1]) // 2), small); b = io.BytesIO(); bg.save(b, "JPEG", quality=95); files = {"input_image_0": ("fish.jpg", b.getvalue(), "image/jpeg")}
-    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None
+    prompt = ART_LEAD.format(name=art["name"], marks=", " + art["marks"] if art.get("marks") else ""); best = None; spare = (0, None); limit = .55 if art.get("fit") else .8
     def done(c):
+        try: c = scene.trim(c, cut)                                                                    # лишний плавничок у хвоста — приписка модели
+        except Exception as e: say("лишний плавничок проверить не удалось:", str(e)[:200])
         try: return scene.refine(c, cut, art["fit"], (eye or (.945,))[0] - .1) if art.get("fit") else c
         except Exception as e: say("поправка по рисунку не вышла, рыба остаётся как нарисована:", str(e)[:200]); return c
+    def last():
+        if best or spare[1]: return done(best or spare[1])
+        if art.get("bw"): raise ApiError(0, "модель рыбу не нарисовала, а чёрно-белый рисунок сам по себе не годится")
+        return cut
     for m, tries in ART_CHAIN:
         for _ in range(tries):
             if m in FAILED: break
             try: im = Image.open(io.BytesIO(paint(m, prompt, files, BUDGET_MAIN, ART_SIZE))).convert("RGB"); new, q = scene.cut_fish(im, model(""), "R", 0); like = mask_like(cut, new)
             except Exception as e:
                 say("рыбу по образцу модель не нарисовала:", why(e))
-                if "daily free allocation" in str(e): return cut
+                if "daily free allocation" in str(e): return last()
                 if getattr(e, "status", 0) not in (0, 200, 400): FAILED.add(m)
                 continue
             say(f"рыба по образцу: силуэт совпал на {like:.2f}, {q}")
-            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600 or like < (.55 if art.get("fit") else .8): continue
+            if q["share"] < .97 or q["edge"] > .012 or new.size[0] < 600: continue
+            if like < limit:
+                if art.get("bw") and like > max(.45, spare[0]): spare = (like, new)
+                continue
             if see(im, "Is this a drawing or a painting and not a photo?").startswith("yes"): best = best or new; continue
             return done(new)
-    return done(best) if best else cut
+    return last()
 
 def fish_plan(text, key=None, fish=None):
     """(вид рыбы, макет, сцена, описание сцены) для поста или вопроса; None — рыба на картинке не нужна. key и fish — для викторины (там они заданы явно)."""
