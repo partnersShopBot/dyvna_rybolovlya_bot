@@ -1,7 +1,6 @@
 {
- "next_index": 15,
+ "next_index": 17,
  "posted_slots": [
-  "2026-12-18-pm",
   "2026-12-19-pm",
   "2026-12-20-pm",
   "2026-12-21-pm",
@@ -12,7 +11,8 @@
   "2026-12-26-pm",
   "2026-12-27-pm",
   "2026-12-28-pm",
-  "2026-12-29-pm"
+  "2026-12-29-pm",
+  "2026-12-30-pm"
  ],
  "log": [
   {
@@ -151,9 +151,19 @@
    "photo": true,
    "prompt_src": "fish",
    "prompt": "рыба с фото: perch, iNat 239853555; макет whole; сцена: Underwater photograph of an empty place. Dark deep river pit, faint light from above, black-blue depth, dim large stones along the lower edge. The middle of the frame is wide open empty water. Nothing alive in the frame, no people, no text, only what is described. Realistic photo taken by a diver, natural colours, soft haze in the distance."
+  },
+  {
+   "n": 17,
+   "slot": "2026-12-30-pm",
+   "at": "2026-12-30T15:06:01+00:00",
+   "photo": true,
+   "prompt_src": "fish",
+   "prompt": "рыба с фото: roach, iNat 550976045; макет whole; сцена: Underwater photograph of an empty place. Under a thick solid sheet of white winter ice that covers the whole upper part of the frame, pale blue-green light coming through it, dark cold water below. The middle of the frame is wide open empty water. Nothing alive in the frame, no people, no text, only what is described. Realistic photo taken by a diver, natural colours, soft haze in the distance."
   }
  ],
- "held": [],
+ "held": [
+  16
+ ],
  "used": [
   25
  ],
@@ -162,6 +172,10 @@
  ],
  "fish": [
   1193458346,
-  884311405
+  884311405,
+  4122248090
+ ],
+ "asked": [
+  756947010
  ]
 }
