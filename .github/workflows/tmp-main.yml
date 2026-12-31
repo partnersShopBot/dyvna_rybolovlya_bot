@@ -1,30 +1,21 @@
-name: Временно — проверка того, что лежит в main (без сообщений и без лимита)
+name: Временно — материалы для примера ролика (без сообщений)
 on:
   push:
     branches: [tmp-qa]
 permissions:
   contents: write
 jobs:
-  t:
+  mat:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix: { n: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-        with: { ref: main, path: main }
-      - uses: actions/checkout@v5
-        with: { path: tools }
-      - run: cp tools/allcut.py main/ && cd main && python3 allcut.py ${{ matrix.n }} 10
-  clean:
-    needs: t
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Временные ветки с картинками очищаются
+      - name: Вырезки и сцены (в Telegram ничего не уходит, его ключей здесь нет)
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: python3 mat.py
+      - name: Временная ветка tmp-look2 (только картинки)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          mkdir e && cd e && git init -q -b empty && git config user.name bot && git config user.email bot@users.noreply.github.com && git commit -q --allow-empty -m "Просмотр закончен, картинки убраны"
-          for b in tmp-look tmp-look2; do git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" empty:refs/heads/$b && echo "очищена $b"; done
+          cd mat && git init -q -b tmp-look2 && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "Временно: материалы для примера ролика" && git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" tmp-look2 && ls | wc -l
