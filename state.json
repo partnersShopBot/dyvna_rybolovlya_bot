@@ -1,7 +1,6 @@
 {
  "next_index": 17,
  "posted_slots": [
-  "2026-12-19-pm",
   "2026-12-20-pm",
   "2026-12-21-pm",
   "2026-12-22-pm",
@@ -12,7 +11,8 @@
   "2026-12-27-pm",
   "2026-12-28-pm",
   "2026-12-29-pm",
-  "2026-12-30-pm"
+  "2026-12-30-pm",
+  "2026-12-31-pm"
  ],
  "log": [
   {
@@ -159,6 +159,14 @@
    "photo": true,
    "prompt_src": "fish",
    "prompt": "рыба с фото: roach, iNat 550976045; макет whole; сцена: Underwater photograph of an empty place. Under a thick solid sheet of white winter ice that covers the whole upper part of the frame, pale blue-green light coming through it, dark cold water below. The middle of the frame is wide open empty water. Nothing alive in the frame, no people, no text, only what is described. Realistic photo taken by a diver, natural colours, soft haze in the distance."
+  },
+  {
+   "n": 2813,
+   "slot": "2026-12-31-pm",
+   "at": "2026-12-31T15:05:59+00:00",
+   "photo": true,
+   "prompt_src": "llm:@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+   "prompt": "Fir branch with small glass balls and an old fishing float on fresh snow, macro photo. Scene: A close-up of a fir branch with small glass balls and an old fishing float, covered in fresh snow, delicate snowflakes surrounding the ornaments, soft winter light, photorealistic photo, natural light, sharp focus, high detail. Most important: fir branch and float clearly visible in the picture."
   }
  ],
  "held": [
